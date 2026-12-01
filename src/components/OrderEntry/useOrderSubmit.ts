@@ -132,7 +132,8 @@ export function useOrderSubmit() {
     } catch (e) {
       if (generation !== useAccountStore.getState().generation) return { ok: false, error: "Account changed." };
       if (!practice && classifyFailure(e) === "unknown") {
-        const v: Verifying = { request, key: idempotencyKey, startedAt, knownIds };
+        // The check window starts when the request failed, not when it was sent (WT-03).
+        const v: Verifying = { request, key: idempotencyKey, startedAt: Date.now(), knownIds };
         useOrderFlow.getState().set({ verifying: v, receipt:{...receipt,status:"checking"} });
         void reconcile(v);
         return { ok: false, unknown: true, error: "We couldn't confirm this order yet. Checking your account for it — don't place it again." };

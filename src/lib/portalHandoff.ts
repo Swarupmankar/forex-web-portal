@@ -2,8 +2,9 @@ import { useAccountStore } from '@/store/useAccountStore';
 import { useUIStore } from '@/store/useUIStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import { switchTradingAccount } from '@/lib/accountSwitching';
-import { accountKindLabel } from '@/lib/accountSessions';
+import { accountKindLabel, handoffCheck } from '@/lib/accountSessions';
 import { CLIENT_PORTAL } from '@/lib/market';
+import { resumeSessions, watchPageLifecycle } from '@/lib/webSessionEnd';
 
 // The terminal has no login of its own. Users sign in to the client portal and press Trade
 // on an account; the portal opens the terminal at `/#handoff=<one-time code>`. The fragment
@@ -37,8 +38,33 @@ function message(body: unknown, fallback: string) {
 
 const FAILED = 'We could not open your trading account. Press Trade on the account in your client portal again.';
 
-/** Redeems a hand-off code. Returns the chosen account id, or an error message. */
-async function redeem(code: string): Promise<{ id: string } | { error: string }> {
+// The client portal opens the terminal itself, so its origin is the referrer of a real Trade click.
+const fromPortal = () => {
+  try { return !!document.referrer && new URL(document.referrer).origin === new URL(CLIENT_PORTAL).origin; } catch { return false; }
+};
+let pending: unknown;
+
+/** The client confirmed the account a hand-off link opens (BB-12). */
+export function acceptHandoff() {
+  const body = pending;
+  pending = undefined;
+  if (body === undefined) return;
+  const id = useAccountStore.getState().connectHandoff(body);
+  enterAccount(id);
+  const account = useAccountStore.getState().accounts.find(a => a.id === id);
+  useWorkspaceStore.getState().notify(account ? `Signed in to ${accountKindLabel(account.kind)} account ${account.username}.` : 'Signed in from your client portal.', 'success');
+}
+
+/** The client refused it: nothing from the link is kept. */
+export function declineHandoff() {
+  pending = undefined;
+  const resume = resumableAccount();
+  if (resume) resumeAccount(resume);
+  else useUIStore.getState().welcome();
+}
+
+/** Redeems a hand-off code. Returns the chosen account id, a question for the client, or an error message. */
+async function redeem(code: string): Promise<{ id: string } | { confirm: string } | { error: string }> {
   if (code === 'invalid') return { error: FAILED };
   try {
     const response = await fetch('/api/trading/v1/users/trading/web-session/redeem', {
@@ -50,6 +76,8 @@ async function redeem(code: string): Promise<{ id: string } | { error: string }>
     });
     const body = await response.json().catch(() => undefined);
     if (!response.ok) return { error: message(body, FAILED) };
+    const check = handoffCheck(body, useAccountStore.getState().accounts, fromPortal());
+    if (check.ask) { pending = body; return { confirm: check.message }; }
     return { id: useAccountStore.getState().connectHandoff(body) };
   } catch (error) {
     return { error: error instanceof Error && error.message ? error.message : FAILED };
@@ -60,6 +88,15 @@ async function redeem(code: string): Promise<{ id: string } | { error: string }>
 export function enterAccount(id: string) {
   switchTradingAccount(id);
   useUIStore.getState().grantAccess();
+}
+
+/**
+ * Opens an account the client did not pick just now (a reload, or after cancelling a link). A Real
+ * account is real money, so say so instead of leaving the order review as the only reminder (NB-08).
+ */
+function resumeAccount(account: { id: string; kind: string; username: string }) {
+  enterAccount(account.id);
+  if (account.kind === 'real') useWorkspaceStore.getState().notify(`You are on Real account ${account.username}. Orders use real money.`, 'info');
 }
 
 /** The account this tab was last using, or any other one still signed in. */
@@ -77,10 +114,14 @@ let starting: Promise<void> | undefined;
 export function startTerminalSession() {
   starting ??= (async () => {
     useUIStore.getState().checkAuthSession();
+    // A reload loads here too: cancel the "closing" the old page sent, then watch for the real close.
+    resumeSessions();
+    watchPageLifecycle();
     const code = takeHandoffCode();
     const notify = useWorkspaceStore.getState().notify;
     if (code) {
       const result = await redeem(code);
+      if ('confirm' in result) { useUIStore.getState().confirmHandoff(result.confirm); return; }
       if ('id' in result) {
         enterAccount(result.id);
         const account = useAccountStore.getState().accounts.find(a => a.id === result.id);
@@ -92,8 +133,11 @@ export function startTerminalSession() {
       useUIStore.getState().endSession(result.error);
       return;
     }
+    // A tab left in practice reloads into practice, not into a broker account (WT-05).
+    const { practice, accounts } = useAccountStore.getState();
+    if (practice && accounts.some(a => !a.expired)) { switchTradingAccount('practice'); useUIStore.getState().grantAccess(); return; }
     const resume = resumableAccount();
-    if (resume) enterAccount(resume.id);
+    if (resume) resumeAccount(resume);
     else if (process.env.NODE_ENV === 'development'
       && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
       && new URLSearchParams(window.location.search).get('practice') === '1') {

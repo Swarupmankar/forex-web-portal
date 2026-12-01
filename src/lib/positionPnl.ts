@@ -1,8 +1,8 @@
-import type { Order, OrderlistResponseDTO, PriceTick, SymbolItem } from "@/types/trading";
+import type { Order, PriceTick, SymbolItem } from "@/types/trading";
 
-// Live P&L and account figures for a connected account, as the Xpert Trader app computes them.
-// The backend fills an order's `pnl` only when it closes, so an open position is valued here
-// from the live quote, converted from the symbol's quote currency to USD (EURJPY: yen → USD).
+// Live P&L of open positions is the backend's (GET /v1/users/order/live-positions). runningPnl is
+// only for what-if figures the backend cannot know: P&L at a stop-loss / take-profit level being
+// dragged or typed, converted from the quote currency to USD (EURJPY: yen → USD).
 
 type Prices = Record<string, Pick<PriceTick, "bid" | "ask"> | undefined>;
 
@@ -38,7 +38,7 @@ export function conversionSymbols(orders: Order[] = []) {
   return [...out].sort();
 }
 
-/** USD P&L of one open position at the live quote; NaN while its price or USD rate is unknown. */
+/** What-if USD P&L of one position at these prices; NaN while its price or USD rate is unknown. */
 export function runningPnl(o: Order, prices: Prices) {
   const buy = String(o.orderType).toUpperCase().includes("BUY");
   const units = num(o.contractSize) * num(o.lotSize);
@@ -53,20 +53,3 @@ export function runningPnl(o: Order, prices: Prices) {
   return (buy ? price - entry : entry - price) * units * rate;
 }
 
-/** Current reserved margin, already adjusted by the engine for partial closes. */
-export function orderMargin(o: Order) {
-  const margin = num(o.marginInUse);
-  return margin >= 0 ? margin : NaN;
-}
-
-/**
- * The order list's `balance` is cash with open margin already taken out, so the balance is
- * cash + margin and equity adds the floating P&L. Any unknown leg makes the figure NaN ("—").
- */
-export function accountFigures(list: OrderlistResponseDTO | undefined, cash: unknown, prices: Prices, accountId?: number) {
-  const open = ownOrders(list?.openOrders ?? [], accountId);
-  const margin = list ? open.reduce((n, o) => n + orderMargin(o), 0) : NaN;
-  const balance = num(cash) + margin;
-  const equity = open.reduce((n, o) => n + runningPnl(o, prices), balance);
-  return { balance, margin, equity, freeMargin: equity - margin, marginLevel: margin > 0 ? (equity / margin) * 100 : undefined };
-}

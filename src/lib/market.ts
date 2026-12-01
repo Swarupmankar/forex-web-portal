@@ -118,5 +118,3 @@ export const errorMessage = (error: unknown, fallback: string) => {
 
 export const DEVELOPMENT_FEED =
   process.env.NEXT_PUBLIC_PRICEFEED_URL?.includes("mock-ws") ?? false;
-export const TRADING_ENABLED =
-  process.env.NEXT_PUBLIC_TRADING_ENABLED === "true" && !DEVELOPMENT_FEED;

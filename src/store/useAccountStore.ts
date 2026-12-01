@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { AccountSessionVault, handoffSessions, loginSession, type AccountLogin, type TradingAccount } from '@/lib/accountSessions';
 const vault = new AccountSessionVault();
 const STORAGE = 'mm-terminal-sessions-v1';
-const snapshot = () => ({ accounts: vault.accounts, activeId: vault.activeId, generation: vault.generation });
+const snapshot = () => ({ accounts: vault.accounts, activeId: vault.activeId, practice: vault.practice, generation: vault.generation });
 function save() {
   try { sessionStorage.setItem(STORAGE, vault.serialize()); } catch { /* Current tab still works when storage is unavailable. */ }
 }
@@ -13,6 +13,8 @@ interface Accounts {
   accounts: TradingAccount[];
   activeId: string;
   generation: number;
+  /** This tab chose practice; a reload resumes practice, not a broker account. */
+  practice: boolean;
   hydrated: boolean;
   hydrate: () => void;
   connect: (response: unknown, login: AccountLogin) => string;
@@ -50,7 +52,7 @@ export const useAccountStore = create<Accounts>((set, get) => ({
     vault.merge(sessions); vault.activate(activeId); save(); set(snapshot()); return activeId;
   },
   activate: id => { vault.activate(id); save(); set(snapshot()); },
-  invalidate: () => { vault.invalidate(); set(snapshot()); },
+  invalidate: () => { vault.invalidate(); save(); set(snapshot()); },
   remove: id => { vault.remove(id); save(); set(snapshot()); },
   expire: id => { vault.expire(id); save(); set(snapshot()); },
   update: (id, data) => {

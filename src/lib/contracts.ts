@@ -1,16 +1,4 @@
 import type { Order, OrderlistResponseDTO, SymbolItem } from "@/types/trading";
-// Verified against Paper Trading's useChart.ts and services/models/login.ts.
-export const CHART_INTERVALS: Record<
-  string,
-  { interval: "minute" | "hourly" | "daily"; period: number }
-> = {
-  "1m": { interval: "minute", period: 1 },
-  "5m": { interval: "minute", period: 5 },
-  "15m": { interval: "minute", period: 15 },
-  "1h": { interval: "hourly", period: 1 },
-  "4h": { interval: "hourly", period: 4 },
-  "1D": { interval: "daily", period: 1 },
-};
 export interface TradeRequest {
   symbol: string;
   orderType: "BUY" | "SELL";

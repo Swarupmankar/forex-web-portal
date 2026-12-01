@@ -97,7 +97,8 @@ function request(method, path, { body, headers = {}, query = "" } = {}) {
       host: "terminal.example",
       authorization: "Bearer route-test-account",
       "x-forwarded-for": `203.0.113.${++ipCounter % 250}`,
-      ...(method === "GET" ? {} : { origin: ORIGIN }),
+      // The browser sends a fresh key with every order, close and modify; required by the proxy (NB-11).
+      ...(method === "GET" ? {} : { origin: ORIGIN, "idempotency-key": `test-key-${ipCounter}` }),
       ...(text === undefined ? {} : { "content-type": "application/json", "content-length": String(Buffer.byteLength(text)) }),
       ...headers,
     },
@@ -134,14 +135,14 @@ test("denied routes are 404 with request id and no-store, and never reach the ba
 test("reads forward only allowlisted query keys and pass the backend response through", async () => {
   const { proxy } = await load();
   upstream = async () => new Response(JSON.stringify({ data: { quotes: [] } }), { status: 200 });
-  const { res, status, body } = await send(proxy, "GET", "v1/chart/historical", {
+  const { res, status, body } = await send(proxy, "GET", "v1/users/order/live-positions", {
     query: "?symbol=EURUSD&interval=minute&period=15&token=secret",
     headers: { authorization: "Bearer t0k" },
   });
   assert.equal(status, 200);
   assert.deepEqual(body, { data: { quotes: [] } });
   const [{ url, init }] = calls;
-  assert.equal(url, "https://api.example.com/v1/chart/historical?symbol=EURUSD&interval=minute&period=15");
+  assert.equal(url, "https://api.example.com/v1/users/order/live-positions?symbol=EURUSD");
   assert.equal(init.headers.get("authorization"), "Bearer t0k");
   assert.equal(init.headers.get("x-request-id"), res.headers.get("x-request-id"));
   assert.equal(init.redirect, "error");
@@ -176,20 +177,89 @@ test("mutations from another origin are 403", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("portal sign-in is limited to 5 per minute per IP with Retry-After", async () => {
+test("an order without an Idempotency-Key is refused and never sent (NB-11)", async () => {
   const { proxy } = await load();
-  const login = { code: "A".repeat(43) };
-  const statuses = [];
-  let last;
-  for (let i = 0; i < 6; i++) {
-    last = await send(proxy, "POST", "v1/users/trading/web-session/redeem", { body: login, headers: { "x-forwarded-for": "198.51.100.7" } });
-    statuses.push(last.status);
+  calls = [];
+  const req = request("POST", PLACE, { body: order });
+  req.headers.delete("idempotency-key");
+  const res = await call(proxy, req, PLACE);
+  const body = await res.json();
+  assert.equal(res.status, 400);
+  assert.equal(body.outcome, "not_sent");
+  assert.match(body.message, /Idempotency-Key/);
+  assert.equal(calls.length, 0);
+});
+
+test("bad chart-history input is refused before any backend lookup (NB-12)", async () => {
+  const { proxy } = await load();
+  let lookups = 0;
+  const mocked = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { lookups++; return mocked(url, init); };
+  const res = await send(proxy, "GET", "chart/history", { query: "?symbol=EURUSD&tf=XX&limit=100" });
+  assert.equal(res.status, 422);
+  assert.equal(lookups, 0);
+});
+
+test("session end signals reach the backend with the token and no body", async () => {
+  const { proxy } = await load();
+  for (const signal of ["logout", "closing", "resume"]) {
+    calls = [];
+    upstream = async () => new Response(null, { status: 204 });
+    const path = "v1/users/trading/web-session/" + signal;
+    const ok = await send(proxy, "POST", path, { headers: { authorization: "Bearer web-token" } });
+    assert.equal(ok.status, 204, signal);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://api.example.com/" + path);
+    assert.equal(calls[0].init.headers.get("authorization"), "Bearer web-token");
+    assert.equal(calls[0].init.body, undefined);
+    const withBody = await send(proxy, "POST", path, { body: { all: true } });
+    assert.equal(withBody.status, 422, signal);
   }
-  assert.deepEqual(statuses, [200, 200, 200, 200, 200, 429]);
-  assert.equal(last.body.outcome, "not_sent");
-  assert.ok(Number(last.res.headers.get("retry-after")) >= 1);
-  const other = await send(proxy, "POST", "v1/users/trading/web-session/redeem", { body: login, headers: { "x-forwarded-for": "198.51.100.8" } });
-  assert.equal(other.status, 200);
+});
+
+test("portal sign-in is never rate limited at the proxy (WT-14)", async () => {
+  const { proxy } = await load();
+  for (let i = 0; i < 10; i++) {
+    const r = await send(proxy, "POST", "v1/users/trading/web-session/redeem", { body: { code: "A".repeat(43) }, headers: { "x-forwarded-for": "198.51.100.7" } });
+    assert.equal(r.status, 200);
+  }
+});
+
+test("orders are limited per trading account, not per IP, with Retry-After (WT-14)", async () => {
+  const { proxy } = await load();
+  const mocked = globalThis.fetch;
+  // The backend confirms each token and names its account.
+  globalThis.fetch = async (url, init) => {
+    if (String(url) === "https://api.example.com/v1/users/trading/account") {
+      const id = new Headers(init?.headers).get("authorization") === "Bearer account-b" ? 902 : 901;
+      return new Response(JSON.stringify({ account: { id, brokerId: 2, serverId: 7, accountType: "REAL", Server: { id: 7, accountType: "REAL", url: process.env.NEXT_PUBLIC_ENGINE_URL, priceFeedUrl: process.env.NEXT_PUBLIC_PRICEFEED_URL } } }));
+    }
+    return mocked(url, init);
+  };
+  const shared = { "x-forwarded-for": "198.51.100.9" };
+  const a = { ...shared, authorization: "Bearer account-a" };
+  for (let i = 0; i < 120; i++) assert.equal((await send(proxy, "POST", PLACE, { body: order, headers: a })).status, 200);
+  const blocked = await send(proxy, "POST", PLACE, { body: order, headers: { ...a, "x-forwarded-for": "192.0.2.50" } });
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.body.outcome, "not_sent");
+  assert.ok(Number(blocked.res.headers.get("retry-after")) >= 1);
+  // Another client on the same IP keeps its own budget.
+  assert.equal((await send(proxy, "POST", PLACE, { body: order, headers: { ...shared, authorization: "Bearer account-b" } })).status, 200);
+});
+
+test("reads are limited per token, and an unconfirmed token never reaches the engine (WT-14)", async () => {
+  const { proxy } = await load();
+  const x = { authorization: "Bearer reader-x", "x-forwarded-for": "198.51.100.10" };
+  for (let i = 0; i < 300; i++) assert.equal((await send(proxy, "GET", "v1/users/trading/account", { headers: x })).status, 200);
+  assert.equal((await send(proxy, "GET", "v1/users/trading/account", { headers: x })).status, 429);
+  assert.equal((await send(proxy, "GET", "v1/users/trading/account", { headers: { ...x, authorization: "Bearer reader-y" } })).status, 200);
+  const mocked = globalThis.fetch;
+  globalThis.fetch = async (url, init) => String(url) === "https://api.example.com/v1/users/trading/account"
+    ? new Response(JSON.stringify({ message: "Please authenticate" }), { status: 401 }) : mocked(url, init);
+  calls = [];
+  const fake = await send(proxy, "POST", PLACE, { body: order, headers: { authorization: "Bearer forged" } });
+  assert.notEqual(fake.status, 200);
+  assert.equal(calls.length, 0);
 });
 
 test("oversized bodies are 413, invalid JSON is 400 and schema errors are 422", async () => {
@@ -224,7 +294,7 @@ test("halted mode blocks orders but keeps reads available", async () => {
     assert.deepEqual(r.body, { message: "Trading is temporarily unavailable. Your account remains accessible.", outcome: "not_sent" });
   }
   assert.equal(calls.length, 0);
-  assert.equal((await send(proxy, "GET", "v1/users/order/orders")).status, 200);
+  assert.equal((await send(proxy, "GET", "v1/users/order/live-positions")).status, 200);
 });
 
 test("the kill switch applies on the next request without reloading", async () => {
@@ -278,7 +348,7 @@ test("order timeouts and post-send network errors are 504 'unknown'; reads keep 
     throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
   };
   assert.equal((await send(proxy, "POST", EXIT, { body: { orderId: 1, exitLotSize: "1" } })).body.outcome, "unknown");
-  const read = await send(proxy, "GET", "v1/users/order/orders");
+  const read = await send(proxy, "GET", "v1/users/order/live-positions");
   assert.equal(read.status, 502);
   assert.equal(read.body.message, "The account service is temporarily unavailable. Please try again.");
 });
@@ -320,10 +390,10 @@ test("backend order responses: 4xx is 'rejected', 5xx and unreadable success are
 test("a missing BACKEND_URL is 503 'not configured', halts trading and is logged once", async () => {
   setEnv({ BACKEND_URL: undefined });
   const { proxy, status, ready } = await load();
-  const first = await send(proxy, "GET", "v1/users/order/orders");
+  const first = await send(proxy, "GET", "v1/users/order/live-positions");
   assert.equal(first.status, 503);
   assert.deepEqual(first.body, { message: "The trading service is not configured.", outcome: "not_sent" });
-  await send(proxy, "GET", "v1/users/order/orders");
+  await send(proxy, "GET", "v1/users/order/live-positions");
   const configLines = logs.filter((l) => l.line.includes('"event":"config"'));
   assert.equal(configLines.length, 1);
   assert.equal((await (await status.GET()).json()).mode, "halted");

@@ -5,7 +5,8 @@ type Clock = { schedule: typeof setTimeout; cancel: typeof clearTimeout };
 export function createExecutionRefresh(
   read: (generation: number) => Promise<void>,
   getGeneration: () => number,
-  clock: Clock = { schedule: setTimeout, cancel: clearTimeout },
+  // Wrapped: browsers (Firefox) reject setTimeout called with `this` other than window.
+  clock: Clock = { schedule: ((fn: () => void, ms?: number) => setTimeout(fn, ms)) as typeof setTimeout, cancel: (id) => clearTimeout(id) },
 ) {
   type Batch = { generation: number; running: boolean; queued: boolean; timers: ReturnType<typeof setTimeout>[] };
   let batch: Batch | undefined;

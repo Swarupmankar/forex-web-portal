@@ -24,7 +24,7 @@ import {
   subscribeSymbol,
   unsubscribeSymbol,
 } from "@/services/priceSocket";
-import { mobileSocketService } from "@/services/mobileSocket";
+import { livePositionsSocketService, mobileSocketService } from "@/services/mobileSocket";
 import { useUIStore } from "@/store/useUIStore";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import { usePracticeStore } from "@/store/usePracticeStore";
@@ -78,6 +78,7 @@ export default function TerminalPage() {
     const connect = async () => {
       if (await useSessionServices.getState().load() && !cancelled) {
         mobileSocketService.start();
+        livePositionsSocketService.start();
         initPriceSocket();
       }
     };
@@ -91,6 +92,7 @@ export default function TerminalPage() {
       window.clearInterval(retry);
       useSessionServices.getState().clear();
       mobileSocketService.stop();
+      livePositionsSocketService.stop();
       stopPriceSocket();
     };
   }, [practice, generation, access]);

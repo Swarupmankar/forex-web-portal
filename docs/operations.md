@@ -15,7 +15,7 @@ Server-side behavior of the web terminal: configuration, the trading kill switch
 | `GIT_COMMIT_SHA` | server + build | `VERCEL_GIT_COMMIT_SHA`, then `dev` | Reported as `version`; also used as Next.js `deploymentId`. |
 | `NEXT_PUBLIC_WS_URL` | public, build time | none | Market-data feed. Its origin is added to CSP `connect-src`. A URL containing `mock-ws` is the development feed. |
 | `NEXT_PUBLIC_CLIENT_PORTAL_URL` | public, build time | `https://my.movementmarkets.com` | The client portal (user panel). Visitors without a session are sent to `<this>/accounts`; links for deposits and account management point here. |
-| `NEXT_PUBLIC_TRADING_ENABLED` | public, legacy | `false` | Build-time UI flag, superseded by `GET /api/trading/status`. |
+| `NEXT_PUBLIC_BACKEND_URL` | public, build time | none | The same backend as `BACKEND_URL`, for the `/ws/live-positions` socket (live P&L, equity, margin). https only; when unset or not https the socket stays off and positions refresh every 5 s (30 s while the socket is live). Also added to the CSP `connect-src`. |
 
 ## Deploying on Vercel
 
@@ -156,4 +156,6 @@ Page when order `outcome=unknown` is above zero for 5 minutes or the 5xx rate is
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push and pull request with Node 22: `npm ci`, `next typegen`, typecheck, `npm test`, and `npm run build` with safe placeholder environment values. `npm audit --omit=dev --audit-level=high` runs as a separate job, which reports but does not block.
+`.github/workflows/ci.yml` runs on every push and pull request with Node 22: `npm ci`, `npm test`, and `npm run build` (which also type-checks) with placeholder environment values. `npm audit --omit=dev --audit-level=high` runs as a separate job, which reports but does not block.
+
+Vercel runs `npm test && npm run build` (`vercel.json`), so a failing test also stops every preview and production deploy.

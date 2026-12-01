@@ -7,7 +7,7 @@ import { usePracticeStore } from '@/store/usePracticeStore';
 
 export function AccountSummaryBar() {
   const [expanded, setExpanded] = useState(false);
-  // Owns account synchronization and subscriptions used to value all open positions.
+  // Owns account synchronization and the price subscriptions of open and pending orders.
   const m = useAccountMetrics({ syncAccount: true });
   const practice = usePracticeStore(s => s.mode === 'practice');
   const currency = useAccountStore(s => s.accounts.find(a => a.id === s.activeId)?.currency);
@@ -27,8 +27,8 @@ export function AccountSummaryBar() {
       </dd>
     </div>)}</dl>
     <button className="account-figures-toggle" aria-label={expanded ? 'Show fewer account figures' : 'Show all account figures'} aria-expanded={expanded} aria-controls="account-figures" onClick={() => setExpanded(!expanded)}><ChevronDown /></button>
-    {(m.error || m.settling) && <div className="summary-state" role="status">
-      {m.error ? <button onClick={m.refetch}><RefreshCw />Refresh figures</button> : 'Balance settling…'}
+    {m.error && <div className="summary-state" role="status">
+      <button onClick={m.refetch}><RefreshCw />Refresh figures</button>
     </div>}
   </section>;
 }

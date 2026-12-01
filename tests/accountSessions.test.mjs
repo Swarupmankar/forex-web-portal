@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 const { outputText } = ts.transpileModule(readFileSync(new URL('../src/lib/accountSessions.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
-const { AccountSessionVault, accountKind, loginSession, accountDetails, handoffSessions } = await import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
+const { AccountSessionVault, accountKind, loginSession, accountDetails, handoffSessions, handoffCheck } = await import('data:text/javascript;base64,' + Buffer.from(outputText).toString('base64'));
 const identity = { username: 'qa-100', brokerId: '1', serverId: '1', brokerName: 'Test broker', serverName: 'Test server' };
 const session = (kind, token, serverId = '1') => loginSession({ tokens: { access: { token } }, account: { accountType: kind, baseCurrency: 'USD' } }, { ...identity, serverId });
 test('account identity includes broker, server and trading username', () => {
@@ -24,10 +24,17 @@ test('practice transition invalidates pending reads without losing broker sessio
   const s = session('DEMO', 'test-demo'); vault.add(s);
   const generation = vault.generation;
   vault.invalidate();
+  assert.equal(vault.activeId, '', 'practice leaves no broker account active');
+  assert.equal(vault.token, undefined);
+  const reloaded = new AccountSessionVault();
+  reloaded.restore(vault.serialize());
+  assert.equal(reloaded.practice, true, 'a reload stays in practice');
+  assert.equal(reloaded.activeId, '');
   assert.notEqual(vault.generation, generation);
   assert.ok(vault.has(s.account.id));
   vault.activate(s.account.id);
   assert.equal(vault.token, 'test-demo');
+  assert.equal(vault.practice, false);
 });
 test('disconnect removes only its session and never silently chooses another account', () => {
   const vault = new AccountSessionVault();
@@ -128,4 +135,17 @@ test('engine account identity survives reload independently of the visible login
  assert.equal(restored.accounts[0].tradingAccountId,42);
  assert.equal(restored.accounts[0].username,'987654321');
  assert.equal(accountDetails({},s.account).tradingAccountId,42);
+});
+test('a hand-off from the portal opens directly; a foreign link or another user asks first (BB-12)', () => {
+  const link = (id, user) => ({ activeAccountId: id, sessions: [{ account: { id, tradingUsername: user, accountType: 'REAL', brokerId: '1', serverId: '1' }, tokens: { access: { token: `tok-${user}` } } }] });
+  const mine = handoffSessions(link(70, 'mine')).sessions.map(s => s.account);
+  assert.deepEqual(handoffCheck(link(70, 'mine'), [], true), { ask: false });
+  assert.deepEqual(handoffCheck(link(70, 'mine'), mine, true), { ask: false });
+  const foreign = handoffCheck(link(70, 'mine'), [], false);
+  assert.equal(foreign.ask, true);
+  assert.match(foreign.message, /did not come from your client portal.*Real account mine/);
+  const swap = handoffCheck(link(99, 'attacker'), mine, true);
+  assert.equal(swap.ask, true);
+  assert.match(swap.message, /not one of the accounts signed in here/);
+  assert.deepEqual(handoffCheck(link(99, 'attacker'), mine.map(a => ({ ...a, expired: true })), true), { ask: false });
 });

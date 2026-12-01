@@ -1,5 +1,4 @@
 import { useSessionServices } from "@/store/useSessionServices";
-import { useAccountValuation } from '@/store/useAccountValuation';
 import { store } from '@/store';
 import { tradingApi } from '@/store/api/tradingApi';
 import { useAccountStore } from '@/store/useAccountStore';
@@ -8,20 +7,21 @@ import { usePracticeStore } from '@/store/usePracticeStore';
 import { usePriceStore } from '@/store/usePriceStore';
 import { useWorkspaceStore } from '@/store/useWorkspaceStore';
 import { stopPriceSocket } from '@/services/priceSocket';
-import { mobileSocketService } from '@/services/mobileSocket';
+import { livePositionsSocketService, mobileSocketService } from '@/services/mobileSocket';
 import { useOrderFlow } from '@/store/useOrderFlow';
 import {useTradeManagement} from '@/store/useTradeManagement';
 import { resetServerClock } from '@/lib/serverClock';
+import { signalSessions } from '@/lib/webSessionEnd';
 
 export function clearTradingWorkspace() {
   useTradeManagement.getState().reset();
-  useAccountValuation.getState().reset();
   // Abort reads before replacing credentials. The API also rejects late responses by generation.
   store.dispatch(tradingApi.util.getRunningQueriesThunk()).forEach(q => q.abort());
   store.dispatch(tradingApi.util.resetApiState());
   useSessionServices.getState().clear();
   stopPriceSocket();
   mobileSocketService.stop();
+  livePositionsSocketService.stop();
   usePriceStore.setState({ prices: {}, digits: {}, lastReceivedAt: 0, connection: 'disconnected' });
   resetServerClock();
   // An unconfirmed order belongs to the previous account; stop verifying it here.
@@ -41,6 +41,7 @@ export function switchTradingAccount(id: string | 'practice') {
   useUIStore.setState({ isAuthenticated: !!account, tradingAccountNo: account?.username ?? '' });
 }
 export function disconnectTradingAccount(id: string) {
+  signalSessions('logout', [id]);
   if (useAccountStore.getState().activeId === id) switchTradingAccount('practice');
   useAccountStore.getState().remove(id);
   const active = useAccountStore.getState();

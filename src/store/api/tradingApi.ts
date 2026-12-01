@@ -1,5 +1,4 @@
 import { useUIStore } from "@/store/useUIStore";
-import { useAccountValuation } from '@/store/useAccountValuation';
 import { tradingToken, useAccountStore } from '@/store/useAccountStore';
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 import type { BaseQueryApi } from '@reduxjs/toolkit/query';
@@ -62,19 +61,12 @@ export const tradingApi = createApi({
     "Watchlist",
     "Orders",
     "OrderHistory",
-    "Profile",
   ],
   endpoints: (builder) => ({
     // Accounts. Sign-in happens only in the client portal (see lib/portalHandoff).
     getAccountDetails: builder.query({
       query: () => "/v1/users/trading/account",
       providesTags: ["Account"],
-    }),
-
-    // User Profile
-    getUserProfile: builder.query({
-      query: () => "/users/user-profile",
-      providesTags: ["Profile"],
     }),
 
     // Watchlist & Instruments
@@ -113,19 +105,10 @@ export const tradingApi = createApi({
 
     // Orders
     getOpenOrders: builder.query<OrderlistResponseDTO, void>({
-      query: () => "/v1/users/order/orders",
+      // Open and pending orders, each position with the backend's live P&L, plus equity and margin.
+      query: () => "/v1/users/order/live-positions",
       transformResponse: normalizeOrderlist,
       providesTags: ["Orders"],
-      async onQueryStarted(_, { queryFulfilled }) {
-        const generation = useAccountStore.getState().generation;
-        try {
-          const { data } = await queryFulfilled;
-          const accounts = useAccountStore.getState();
-          if (accounts.generation !== generation) return;
-          const accountId = accounts.accounts.find(a => a.id === accounts.activeId)?.tradingAccountId;
-          useAccountValuation.getState().observe(data, generation, accountId);
-        } catch { /* Keep the last confirmed snapshot; the query exposes its error. */ }
-      },
     }),
     getOrderHistory: builder.query<OrderHistoryResponseDTO, void>({
       query: () => "/v1/users/order/orders-history",
@@ -220,7 +203,6 @@ async function refreshAfterExecution(_: unknown, { dispatch, queryFulfilled }: {
 
 export const {
   useGetAccountDetailsQuery,
-  useGetUserProfileQuery,
   useGetWatchlistQuery,
   useGetAllStocksQuery,
   useAddStockWatchlistMutation,

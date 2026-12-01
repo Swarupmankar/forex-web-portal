@@ -15,7 +15,7 @@ The approved XpertTrader styling is arranged as one continuous desktop workspace
 - **Centre — Chart:** a wide chart with instrument tabs, indicators, price levels and Buy/Sell entry points. Pending draft prices remain shared with the ticket.
 - **Right — Order ticket:** stays visible beside the chart, including while inspecting history. New order focuses its draft; choosing an instrument never submits a trade.
 - **Below — Positions and history:** Positions, Pending, History and Price alerts switch within the same resizable dock. The watchlist, chart and ticket remain on screen. Drag the divider or use its arrow keys to resize; double-click resets it.
-- **Account figures:** floating P&L, balance, equity, used margin, free margin and margin level use the existing valuation and settlement logic. Unknown values remain unknown.
+- **Account figures:** floating P&L, balance, equity, used margin, free margin and margin level come from the backend (`GET /v1/users/order/live-positions`, pushed over `/ws/live-positions`); the terminal does not value positions itself. A position without a live price shows a dash, and so does the total. Unknown values remain unknown.
 - **Instrument details:** the toolbar opens the selected symbol's quotes and broker specifications in a small dialog, keeping them accessible without a separate screen.
 
 The ticket has explicit Market / Limit / Stop choices, app-style final Buy / Sell actions and execution feedback. Orders of 10 lots or more retain a volume review. Chart Buy/Sell prepares the ticket unless one-tap trading is explicitly enabled. Account changes clear order drafts, receipts and one-tap consent. Responsive panel sizing preserves the single-page workspace.
@@ -57,7 +57,7 @@ Copy `.env.example` to `.env.local` and configure. Operational detail (kill swit
 | --- | --- | --- |
 | BACKEND_URL | server only | Backend origin (required; no built-in fallback). Must be https outside development. |
 | BACKEND_ALLOWED_HOSTS | server only | Optional allowlist of backend hosts. |
-| DEPLOY_ENV | server only | `production`, `staging` or `development` (default). Non-production shows an environment badge. |
+| DEPLOY_ENV | server only | `production`, `staging` or `development`. Unset is production in a production build and development under `next dev`. Non-production shows an environment badge. |
 | TRADING_MODE | server only | Runtime kill switch: `enabled`, `close-only` or `halted`. Falls back to `TRADING_ENABLED`. |
 | HALTED_SYMBOLS | server only | Comma list of symbols that cannot receive new orders. |
 | TRADING_ENABLED | server only | Legacy gate used when `TRADING_MODE` is unset. |
@@ -65,7 +65,7 @@ Copy `.env.example` to `.env.local` and configure. Operational detail (kill swit
 | NEXT_PUBLIC_PRICEFEED_URL | public | Default approved feed origin. The active account’s authenticated `priceFeedUrl` selects its history and `/ws/prices` connections. A `mock-ws` URL never allows connected execution. |
 | TRADING_SERVICE_ALLOWED_ORIGINS | server only | Additional exact HTTPS origins approved for other brokers’ engines and feeds, comma-separated. Both services must be supplied by the authenticated backend; browser URLs and global route fallbacks are rejected. |
 | NEXT_PUBLIC_CLIENT_PORTAL_URL | public | Funding, profile and portal destination. |
-| NEXT_PUBLIC_TRADING_ENABLED | public, legacy | No longer gates orders; the UI reads `GET /api/trading/status` at runtime. |
+| NEXT_PUBLIC_BACKEND_URL | public | The same backend as `BACKEND_URL`, for the `/ws/live-positions` socket (live P&L, equity, margin). https only; otherwise the socket stays off and positions refresh every 5 s. |
 
 Never put credentials or API secrets in NEXT_PUBLIC variables. The terminal polls `/api/trading/status` every 30 s and on focus; connected execution fails closed if it can't be read. Changing `TRADING_MODE` or `HALTED_SYMBOLS` takes effect without a rebuild once the server process picks up the new environment.
 

@@ -19,7 +19,7 @@ const {
   sameOrigin,
   RateLimiter,
   RATE_LIMITS,
-  rateBucket,
+  tokenKey,
   clientIp,
   forwardedFor,
   failureOutcome,
@@ -42,8 +42,9 @@ const rejects = (result, pattern) => {
 };
 
 test("allowlist classifies reads, logins, orders and watchlist writes; everything else is denied", () => {
-  assert.equal(classify("GET", "v1/users/order/orders").kind, "read");
-  assert.equal(classify("GET", "users/user-profile").kind, "read");
+  assert.equal(classify("GET", "v1/users/order/live-positions").kind, "read");
+  // Removed with the old screens (WT-21): no caller, so not forwarded.
+  for (const gone of ["v1/users/order/orders", "users/user-profile", "v1/chart/historical"]) assert.equal(classify("GET", gone).kind, "denied");
   assert.equal(classify("POST", HANDOFF).kind, "login");
   assert.equal(classify("POST", PLACE).kind, "order");
   assert.equal(classify("POST", EXIT).kind, "order");
@@ -181,7 +182,7 @@ test("watchlist schemas, and routes that take no body", () => {
   }
   assert.equal(validateBody("v1/users/watchlist/delete-stock/7", "DELETE", undefined).ok, true);
   rejects(validateBody("v1/users/watchlist/delete-stock/7", "DELETE", {}), /does not take a body/);
-  assert.equal(validateBody("v1/users/order/orders", "GET", undefined).ok, true);
+  assert.equal(validateBody("v1/users/order/live-positions", "GET", undefined).ok, true);
   rejects(validateBody("v1/users/admin", "POST", {}), /not available/);
 });
 
@@ -226,7 +227,9 @@ test("tradingMode forces halted in production on the development feed or without
   assert.equal(tradingMode({ ...live, DEPLOY_ENV: undefined, BACKEND_URL: undefined }), "enabled");
 });
 
-test("deployEnv defaults to development and fails safe on unknown values", () => {
+test("deployEnv: unset is production in a production build, development otherwise; unknown fails safe", () => {
+  assert.equal(deployEnv({ NODE_ENV: "production" }), "production");
+  assert.equal(deployEnv({ NODE_ENV: "production", DEPLOY_ENV: "staging" }), "staging");
   assert.equal(deployEnv({}), "development");
   assert.equal(deployEnv({ DEPLOY_ENV: "" }), "development");
   assert.equal(deployEnv({ DEPLOY_ENV: "Staging" }), "staging");
@@ -242,7 +245,7 @@ test("haltedSymbols parses a comma list", () => {
 test("gate: halted blocks every order route but not reads or watchlist", () => {
   for (const route of [PLACE, EXIT, MODIFY])
     assert.deepEqual(gate("order", route, {}, "halted", []), { ok: false, status: 503, message: MESSAGES.halted });
-  assert.deepEqual(gate("read", "v1/users/order/orders", undefined, "halted", []), { ok: true });
+  assert.deepEqual(gate("read", "v1/users/order/live-positions", undefined, "halted", []), { ok: true });
   assert.deepEqual(gate("watchlist", "v1/users/watchlist/add-stock", {}, "halted", []), { ok: true });
   assert.deepEqual(gate("login", HANDOFF, {}, "halted", []), { ok: true });
   assert.equal(gate("order", PLACE, market, "bogus", []).ok, false);
@@ -312,12 +315,13 @@ test("rate limiter memory stays bounded", () => {
   assert.equal(limiter.take("a", 1).ok, true); // oldest window was evicted
 });
 
-test("rate limit buckets per route kind", () => {
-  assert.deepEqual(RATE_LIMITS, { login: 5, order: 60, default: 300 });
-  assert.equal(rateBucket("login"), "login");
-  assert.equal(rateBucket("order"), "order");
-  assert.equal(rateBucket("read"), "default");
-  assert.equal(rateBucket("watchlist"), "default");
+test("rate limits are per account / token, and tokens are hashed (WT-14)", () => {
+  assert.deepEqual(RATE_LIMITS, { order: 120, default: 300 });
+  const key = tokenKey("Bearer secret-token");
+  assert.equal(key, tokenKey("Bearer secret-token"));
+  assert.notEqual(key, tokenKey("Bearer other-token"));
+  assert.ok(!key.includes("secret"));
+  assert.equal(tokenKey(null), "anonymous");
 });
 
 test("clientIp and forwardedFor", () => {

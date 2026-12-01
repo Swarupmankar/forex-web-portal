@@ -16,7 +16,7 @@ async function source(path) {
 }
 const { normalizeCandles, mergeTick, movingAverage, bucketCandles } =
   await source("../src/lib/chart.ts");
-const { validateTrade, CHART_INTERVALS, normalizeInstruments, engineOrder, decimalString, fromScaled, normalizeOrderlist } = await source(
+const { validateTrade, normalizeInstruments, engineOrder, decimalString, fromScaled, normalizeOrderlist } = await source(
   "../src/lib/contracts.ts",
 );
 test("chart normalizes actual backend date format, seconds, milliseconds, sorting and duplicates", () => {
@@ -58,8 +58,6 @@ test("live ticks aggregate into timeframe OHLC, ignore older ticks and reject ma
   );
 });
 test("timeframes and payload match the mobile app contract", () => {
-  assert.deepEqual(CHART_INTERVALS["15m"], { interval: "minute", period: 15 });
-  assert.deepEqual(CHART_INTERVALS["4h"], { interval: "hourly", period: 4 });
   const order = {
     symbol: "EURUSD",
     orderType: "BUY",

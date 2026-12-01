@@ -10,16 +10,15 @@ let sequence=0;
 async function setup() {
   const nonce=`\n// ${++sequence}`;
   const fixtures=uri(`export const state={generation:1,activeId:'a',accounts:[{id:'a',tradingAccountId:77}]};
-    export const observed=[];
     export const useAccountStore={getState:()=>state};
     export const tradingToken=()=>'fixture-token';
     export const useUIStore={getState:()=>({isAuthenticated:false})};
-    export const useAccountValuation={getState:()=>({observe:(...args)=>observed.push(args)})};`+nonce);
+    `+nonce);
   const toolkit=uri(`import {createRequire} from 'node:module';
     const require=createRequire(${JSON.stringify(import.meta.url)});
     export const {createApi,fetchBaseQuery}=require('@reduxjs/toolkit/query/react');`);
   const imports={
-    '@/store/useUIStore':fixtures,'@/store/useAccountStore':fixtures,'@/store/useAccountValuation':fixtures,
+    '@/store/useUIStore':fixtures,'@/store/useAccountStore':fixtures,
     '@/lib/contracts':uri(source('lib/contracts.ts')),'@/lib/executionRefresh':uri(source('lib/executionRefresh.ts')),
     '@reduxjs/toolkit/query/react':toolkit,
   };
@@ -41,13 +40,13 @@ test.afterEach(()=>{globalThis.Request=NativeRequest;globalThis.fetch=originalFe
 const order={symbol:'XAUUSD',orderType:'BUY',executionType:'MARKET',lotSize:0.01};
 
 test('accepted mutation refreshes positions despite an unrelated pending chart, then gets past a pre-order snapshot',async()=>{
-  const {api,store,state,observed}=await setup();const chart=deferred(),oldOrders=deferred();
+  const {api,store,state}=await setup();const chart=deferred(),oldOrders=deferred();
   let posts=0,reads=0,accountReads=0;
   globalThis.fetch=async request=>{
     if(request.url.includes('/chart/history'))return chart.promise;
     if(request.url.endsWith('/place-order')){posts++;return Response.json({orderId:42},{status:202});}
     if(request.url.endsWith('/trading/account')){accountReads++;return Response.json({id:77,balance:1000});}
-    if(request.url.endsWith('/orders')){
+    if(request.url.endsWith('/live-positions')){
       reads++;return reads===1?oldOrders.promise:Response.json({openOrders:[{id:42,tradingAccountId:77,orderStatus:'OPEN',symbol:'XAUUSD',lotSize:'.01',orderDetails:{entryPrice:'4000'}}],pendingOrders:[]});
     }
     throw new Error('Unexpected request '+request.url);
@@ -64,7 +63,7 @@ test('accepted mutation refreshes positions despite an unrelated pending chart, 
     oldOrders.resolve(Response.json({openOrders:[],pendingOrders:[]}));
     await old;
     await waitFor(()=>api.endpoints.getOpenOrders.select()(store.getState()).data?.openOrders?.[0]?.id===42);
-    assert.equal(reads,2);assert.equal(posts,1);assert.equal(observed.at(-1)[0].openOrders[0].id,42);
+    assert.equal(reads,2);assert.equal(posts,1);
   } finally {
     state.generation++;chart.resolve(Response.json({candles:[]}));await slowChart;
     old.unsubscribe();slowChart.unsubscribe();store.dispatch(api.util.resetApiState());
@@ -72,7 +71,7 @@ test('accepted mutation refreshes positions despite an unrelated pending chart, 
 });
 
 test('a late execution response after account switch cannot refresh or publish into the new account',async()=>{
-  const {api,store,state,observed}=await setup();const execution=deferred();let reads=0,posts=0;
+  const {api,store,state}=await setup();const execution=deferred();let reads=0,posts=0;
   globalThis.fetch=async request=>{
     if(request.url.endsWith('/place-order')){posts++;return execution.promise;}
     reads++;return Response.json({openOrders:[],pendingOrders:[]});
@@ -81,7 +80,7 @@ test('a late execution response after account switch cannot refresh or publish i
   await waitFor(()=>posts===1);state.generation++;
   execution.resolve(Response.json({orderId:42},{status:202}));
   const result=await task;
-  assert.equal(result.error.status,'CUSTOM_ERROR');assert.equal(reads,0);assert.equal(observed.length,0);
+  assert.equal(result.error.status,'CUSTOM_ERROR');assert.equal(reads,0);
   store.dispatch(api.util.resetApiState());
 });
 
@@ -90,7 +89,7 @@ test('socket and HTTP acknowledgement share one reader; read failures never repl
   let orderReads=0,accountReads=0,posts=0;
   globalThis.fetch=async request=>{
     if(request.url.endsWith('/place-order')){posts++;return Response.json({message:'outcome unknown'},{status:504});}
-    if(request.url.endsWith('/orders')){orderReads++;return orders.promise;}
+    if(request.url.endsWith('/live-positions')){orderReads++;return orders.promise;}
     if(request.url.endsWith('/trading/account')){accountReads++;return account.promise;}
     throw new Error('Unexpected request');
   };

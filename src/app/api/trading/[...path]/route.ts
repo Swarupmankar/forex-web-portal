@@ -6,13 +6,12 @@ import {
   RATE_LIMITS,
   RateLimiter,
   classify,
-  clientIp,
   failureOutcome,
   forwardedFor,
   gate,
   isJsonContentType,
   isTimeout,
-  rateBucket,
+  tokenKey,
   safeSegments,
   sameOrigin,
   validIdempotencyKey,
@@ -24,12 +23,14 @@ export const dynamic = "force-dynamic";
 
 const BODY_LIMIT = 16 * 1024;
 const UPSTREAM_TIMEOUT_MS = 25_000;
-const QUERY_KEYS = ["symbol", "interval", "period", "end_date", "brokerId", "tf", "limit", "to"];
+// Only chart/history takes query values (WT-21: the old chart and profile routes are gone).
+const QUERY_KEYS = ["symbol", "tf", "limit", "to"];
 const limiters = {
-  login: new RateLimiter(RATE_LIMITS.login, 60_000),
   order: new RateLimiter(RATE_LIMITS.order, 60_000),
   default: new RateLimiter(RATE_LIMITS.default, 60_000),
 };
+const rateLimited = (retryAfter: number) =>
+  notSent(429, MESSAGES.rateLimited, "rate_limited", { "Retry-After": String(retryAfter) });
 
 type LogOutcome = "ok" | "rejected" | "not_sent" | "unknown" | "upstream_error";
 interface Result {
@@ -91,11 +92,11 @@ async function run(request: NextRequest, route: string, kind: RouteKind, reqId: 
     if (!origin.ok) return notSent(403, origin.message, "origin");
   }
 
-  const limit = limiters[rateBucket(kind)].take(clientIp(request.headers));
-  if (!limit.ok)
-    return notSent(429, MESSAGES.rateLimited, "rate_limited", {
-      "Retry-After": String(limit.retryAfter),
-    });
+  // Reads count per token here; orders count per account once the backend has confirmed the token.
+  if (kind === "read" || kind === "watchlist") {
+    const limit = limiters.default.take(tokenKey(request.headers.get("authorization")));
+    if (!limit.ok) return rateLimited(limit.retryAfter);
+  }
 
   let body: unknown;
   if (mutation) {
@@ -121,7 +122,8 @@ async function run(request: NextRequest, route: string, kind: RouteKind, reqId: 
   }
 
   const idempotencyKey = request.headers.get("idempotency-key");
-  if (kind === "order" && idempotencyKey !== null && !validIdempotencyKey(idempotencyKey))
+  // Required, not just checked when present: a retry without a key could place the order twice (NB-11).
+  if (kind === "order" && !validIdempotencyKey(idempotencyKey ?? ""))
     return notSent(400, MESSAGES.invalidIdempotencyKey, "idempotency_key");
 
   const valid = validateBody(route, method, body);
@@ -138,17 +140,22 @@ async function run(request: NextRequest, route: string, kind: RouteKind, reqId: 
     if (!allowed.ok) return notSent(allowed.status, allowed.message, `mode_${mode}`);
   }
 
-  let binding;
-  if (kind === "order" || route === "chart/history" || route === "session/services") {
-    try { binding = await resolveSessionServices(request.headers.get("authorization"), config); }
-    catch (error) { return notSent(503, error instanceof Error ? error.message : MESSAGES.notConfigured, "account_routing_unavailable"); }
-  }
-  if (route === "session/services") return { status: 200, body: binding, outcome: "ok" };
+  // Bad chart input is refused before the account routing lookup, which can wait on the backend (NB-12).
   if (route === "chart/history") {
     const q = request.nextUrl.searchParams;
     if (!/^[A-Z0-9._]{3,20}$/.test(q.get("symbol") || "") || !/^(M1|M5|M10|M15|M30|H1|H2|H4|D1|W1|MN1)$/.test(q.get("tf") || "") || !/^([1-9][0-9]{0,2}|1[0-4][0-9]{2}|1500)$/.test(q.get("limit") || "500") || (q.has("to") && !/^[1-9][0-9]{11,12}$/.test(q.get("to") || "")))
       return notSent(422, "Invalid chart history request.", "invalid_history");
   }
+  let binding;
+  if (kind === "order" || route === "chart/history" || route === "session/services") {
+    try { binding = await resolveSessionServices(request.headers.get("authorization"), config); }
+    catch (error) { return notSent(503, error instanceof Error ? error.message : MESSAGES.notConfigured, "account_routing_unavailable"); }
+  }
+  if (kind === "order") {
+    const limit = limiters.order.take(binding!.accountId ? `account:${binding!.accountId}` : tokenKey(request.headers.get("authorization")));
+    if (!limit.ok) return rateLimited(limit.retryAfter);
+  }
+  if (route === "session/services") return { status: 200, body: binding, outcome: "ok" };
   const target = kind === "order" ? new URL(`${binding!.engineBase}/${route}`)
     : route === "chart/history" ? new URL(`${binding!.pricefeedBase}/history`) : new URL(route, backend);
   if (!mutation)

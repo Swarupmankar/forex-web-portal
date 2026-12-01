@@ -49,7 +49,7 @@ import {
   tradingApi,
 } from "@/store/api/tradingApi";
 import { errorMessage } from "@/lib/market";
-import { classifyFailure } from "@/lib/orderOutcome";
+import { sendManagement } from "@/hooks/useTradeManagement";
 import { useExecutionPolicy } from "@/hooks/useExecutionPolicy";
 import { executableQuote } from "@/hooks/useExecutableQuote";
 import { Dialog } from "@/components/terminal/Dialog";
@@ -59,7 +59,9 @@ import { practicePnl, practiceHistory, type BulkClose } from "@/lib/practice";
 import { useTradingAccountId } from "@/hooks/useTradingAccountId";
 import { useTradeHistory } from "@/hooks/useTradeHistory";
 import { TradeDetails } from "@/components/terminal/TradeDetails";
-import { runningPnl, ownOrders, withInstrument } from "@/lib/positionPnl";
+import { csvCell } from "@/lib/csvCell";
+import { ownOrders } from "@/lib/positionPnl";
+import { formatLots } from "@/lib/volume";
 const money = (n: unknown, signed = false) => {
   if (n === undefined || n === null || n === "" || !Number.isFinite(Number(n))) return "—";
   const v = Number(n);
@@ -72,11 +74,6 @@ const when = (iso?: string) => {
   const today = new Date().toDateString() === d.toDateString();
   return d.toLocaleString(undefined, today ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 };
-function csvCell(value: unknown) {
-  let text = String(value ?? "");
-  if (/^[=+@\-\t\r]/.test(text)) text = "'" + text;
-  return '"' + text.replaceAll('"', '""') + '"';
-}
 const pnlOf = (o: Order) => o.pnl == null && o.profit == null ? NaN : Number(o.pnl ?? o.profit);
 const lotsOf = (o: Order) => Number(o.lotSize ?? o.volume);
 const PERIODS = { today: "Today", "7d": "7 days", "30d": "30 days", all: "All time" } as const;
@@ -140,7 +137,8 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
   const demoRecords: Order[] = demoRows.map(o=>({...o,orderType:o.status === "PENDING" ? `${o.orderType} ${o.executionType}` : o.orderType,pnl:practicePnl(o,quotes[o.symbol]),orderStatus:o.reason || o.status,closedAt:o.closedAt}));
   const allRecords: Order[] = practice ? demoRecords :
     tab === "positions"
-      ? activity.positions.map((o) => ({ ...o, pnl: awaitingMarketFill(o)?NaN:runningPnl(withInstrument(o, instrument(o.symbol)), livePrices) }))
+      // P&L is the backend's, marked to market there (live-positions).
+      ? activity.positions.map((o) => awaitingMarketFill(o) ? { ...o, pnl: NaN } : o)
       : tab === "pending"
         ? activity.pending
         : ownOrders(historyRows(history.currentData), accountId);
@@ -174,7 +172,7 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
         o.exitRowId,
         o.symbol,
         o.orderType,
-        o.lotSize ?? o.volume,
+        formatLots(o.lotSize ?? o.volume),
         orderEntry(o),
         o.orderDetails?.exitPrice ?? (o as Order & { exitPrice?: number }).exitPrice,
         o.pnl ?? o.profit,
@@ -213,25 +211,16 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
     const current=ownOrders([...(list?.openOrders??[]),...(list?.pendingOrders??[])],accountId).find(o=>String(o.id)===String(order.id));
     const prepared=prepareManagement(order,current,type,{lots:String(lots??lotsOf(order)),sl:'',tp:'',entry:''},executableQuote(order.symbol));
     if(!prepared.command)throw new Error(prepared.error);
+    if (type === "close" && !(Number(prepared.command.lots) > 0))
+      throw new Error("The open volume could not be verified. Refresh before closing.");
     const receipt:ManagementResult={key:idempotencyKey,before:current!,command:prepared.command,practice:false,accountId,generation,startedAt:Date.now(),knownExits:historyRows(tradingApi.endpoints.getOrderHistory.select()(store.getState()).data).filter(o=>String(o.id)===String(order.id)).map(o=>o.exitRowId!),status:'sending'};
     useTradeManagement.getState().put(receipt);
-    try {
-      if (type === "close") {
-        const volume = lots ?? lotsOf(order);
-        if (!Number.isFinite(volume) || volume <= 0)
-          throw new Error("The open volume could not be verified. Refresh before closing.");
-        await exit({ orderId: order.id, exitLotSize: volume, idempotencyKey }).unwrap();
-      } else await modify({ orderId: order.id, cancelOrder: true, idempotencyKey }).unwrap();
-      if(generation===useAccountStore.getState().generation)useTradeManagement.getState().put({...receipt,status:'submitted'});
-    } catch (e) {
-      if (generation !== useAccountStore.getState().generation) throw e;
-      useTradeManagement.getState().put({...receipt,status:classifyFailure(e)==='unknown'?'checking':'rejected',...(classifyFailure(e)!=='unknown'&&{message:errorMessage(e,'The request was rejected.')})});
-      if (classifyFailure(e) === "unknown") {
-        void orders.refetch();
-        throw new Error(`We couldn't confirm the ${type === "close" ? "close" : "cancellation"} of #${order.id}. Check Positions before trying again.`);
-      }
-      throw e;
-    }
+    // Same network path as the management ticket: reconnects the fill socket, records the outcome, refreshes (NB-10).
+    const sent = await sendManagement(receipt, exit, modify);
+    if (sent.status === "stale") { if (sent.error) throw sent.error; return; }
+    if (sent.status === "checking")
+      throw new Error(`We couldn't confirm the ${type === "close" ? "close" : "cancellation"} of #${order.id}. Check Positions before trying again.`);
+    if (sent.status === "rejected") throw sent.error;
     if (!quiet) w.notify("Request accepted. Refreshing the order status.", "info");
   }
   async function runBulk(which: BulkClose) {
@@ -242,7 +231,13 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
       return;
     }
     // The backend has no batch endpoint: send up to 4 at a time and report every failure with its reason.
-    const targets = records.filter(o => ["OPEN", "PENDING"].includes(String(o.orderStatus ?? o.status)) && (which === "pending" || which === "all" || (which === "profitable" ? pnlOf(o) > 0 : pnlOf(o) < 0)));
+    const live = ["OPEN", "PENDING"].map(s => records.filter(o => String(o.orderStatus ?? o.status) === s));
+    const byPnl = which === "profitable" || which === "losing";
+    // Without a live backend P&L a position is neither profitable nor losing: skip it and say so (WT-06).
+    const unknown = byPnl ? live[0].filter(o => o.priced === false || !Number.isFinite(pnlOf(o))).length : 0;
+    const targets = [...live[0], ...live[1]].filter(o => which === "pending" || which === "all" || (o.priced !== false && (which === "profitable" ? pnlOf(o) > 0 : pnlOf(o) < 0)));
+    const skipped = unknown ? ` ${unknown} position${unknown === 1 ? "" : "s"} skipped: no live P&L yet.` : "";
+    if (!targets.length) { w.notify(`Nothing matched.${skipped}`, "info"); return; }
     const failures: string[] = [];
     let ok = 0, next = 0;
     const worker = async () => {
@@ -254,7 +249,7 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
     };
     await Promise.all(Array.from({ length: Math.min(4, targets.length) }, worker));
     if (generation !== useAccountStore.getState().generation) return;
-    w.notify(`${ok} of ${targets.length} request${targets.length === 1 ? "" : "s"} accepted.${failures.length ? ` Not done — ${failures.join("; ")}` : ""}`, failures.length ? "error" : "info");
+    w.notify(`${ok} of ${targets.length} request${targets.length === 1 ? "" : "s"} accepted.${skipped}${failures.length ? ` Not done — ${failures.join("; ")}` : ""}`, failures.length ? "error" : "info");
   }
   async function confirm() {
     if(!canManage||!action||busy||useOrderFlow.getState().inFlight||useOrderFlow.getState().verifying)return;
@@ -477,6 +472,9 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
                   <th>{tab === "pending" ? "Entry at" : "Entry"}</th>
                   <th>{tab === "history" ? "Exit" : "Current"}</th>
                   <th>SL / TP</th>
+                  <th>Opened</th>
+                  <th className="num">Contract</th>
+                  {tab === "positions" && <th className="num">Margin</th>}
                   <th className="num">P&amp;L{currency ? ` · ${currency}` : ""}</th>
                   <th>{tab === "history" ? "Result" : "Manage"}</th>
                 </tr>
@@ -509,7 +507,7 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
                       >
                         {String(o.orderType).replace("_", " ")}
                       </span>
-                      <small>{(String(o.orderStatus ?? o.status) === "SENDING" ? o.lotSizeStore ?? o.lotSize : o.lotSize ?? o.volume) ?? "—"} lots{sending?' requested':''}</small>
+                      <small>{formatLots(String(o.orderStatus ?? o.status) === "SENDING" ? o.lotSizeStore ?? o.lotSize : o.lotSize ?? o.volume)} lots{sending?' requested':''}</small>
                     </td>
                     <td data-label="Entry price">
                       {formatPrice(
@@ -532,10 +530,24 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
                         )}
                       </small>
                     </td>
+                    <td data-label="Opened">
+                      {o.createdAt && !Number.isNaN(Date.parse(o.createdAt)) ? new Date(o.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" }) : "—"}
+                    </td>
+                    <td data-label="Contract size" className="num">
+                      {Number(o.contractSize) > 0 ? Number(o.contractSize).toLocaleString("en-US") : "—"}
+                    </td>
+                    {tab === "positions" && (
+                      <td data-label="Margin" className="num">
+                        {money(o.marginInUse ?? (o as Order & { margin?: number }).margin)}
+                      </td>
+                    )}
                     <td data-label={`P&L${currency ? ` · ${currency}` : ""}`}
                       className={`num ${tab === "pending" ? "" : pnl > 0 ? "positive" : pnl < 0 ? "negative" : ""}`}
                     >
                       {tab === "pending" ? "—" : money(pnl, true)}
+                      {tab === "positions" && o.priced === false && (
+                        <small title="The server has no fresh price for this position; P&L is not live.">not live</small>
+                      )}
                     </td>
                     <td data-label={tab === "history" ? "Result" : "Manage"}>
                       {tab === "history" ? (
@@ -581,7 +593,7 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
               {tab !== "pending" && (
                 <tfoot>
                   <tr>
-                    <td colSpan={5}>{tab === "history" ? `Realized P&L · ${records.length} record${records.length === 1 ? "" : "s"}${period === "all" ? "" : ` · ${PERIODS[period].toLowerCase()}`}` : `Floating · ${records.filter(o=>!awaitingMarketFill(o)).length} filled positions`}</td>
+                    <td colSpan={tab === "positions" ? 8 : 7}>{tab === "history" ? `Realized P&L · ${records.length} record${records.length === 1 ? "" : "s"}${period === "all" ? "" : ` · ${PERIODS[period].toLowerCase()}`}` : `Floating · ${records.filter(o=>!awaitingMarketFill(o)).length} filled positions`}</td>
                     <td className={`num ${totalPnl > 0 ? "positive" : totalPnl < 0 ? "negative" : ""}`}>{money(totalPnl, true)}</td>
                     <td />
                   </tr>

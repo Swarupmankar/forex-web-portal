@@ -63,6 +63,36 @@ export function useManagementTracking() {
   }};
 }
 
+type ExitTrigger=ReturnType<typeof useExitOrderMutation>[0];
+type ModifyTrigger=ReturnType<typeof useModifyOrderMutation>[0];
+export type ManagementSent={status:'submitted'|'checking'|'rejected'|'stale';error?:unknown};
+
+/**
+ * The network half of a connected close, cancel or modify, shared by the management ticket and the
+ * positions table ("Close all" included) so the two can never drift again (NB-10). The caller has
+ * already recorded `result` as 'sending'. Never throws: the outcome is recorded and returned.
+ */
+export async function sendManagement(result:ManagementResult,exit:ExitTrigger,modify:ModifyTrigger):Promise<ManagementSent>{
+  const {command}=result,management=useTradeManagement.getState();
+  const stale=()=>result.generation!==useAccountStore.getState().generation;
+  // Fills are reported only on the notification socket and never replayed: reconnect before sending.
+  mobileSocketService.ensureConnected();
+  try{
+    if(command.action==='close')await exit({orderId:command.orderId,exitLotSize:command.lots!,idempotencyKey:result.key}).unwrap();
+    else await modify({orderId:command.orderId,cancelOrder:command.action==='cancel',...command.changes,idempotencyKey:result.key}).unwrap();
+    if(stale())return {status:'stale'};
+    management.put({...result,status:'submitted'});
+    store.dispatch(tradingApi.util.invalidateTags(['Orders','Account','OrderHistory']));
+    return {status:'submitted'};
+  }catch(error){
+    if(stale())return {status:'stale',error};
+    const unknown=classifyFailure(error)==='unknown';
+    management.put({...result,status:unknown?'checking':'rejected',...(!unknown&&{message:errorMessage(error,'The request was rejected.')})});
+    if(unknown)store.dispatch(tradingApi.util.invalidateTags(['Orders','Account','OrderHistory']));
+    return {status:unknown?'checking':'rejected',error};
+  }
+}
+
 export function useManagementSubmit() {
   const policy=useExecutionPolicy(),accountId=useTradingAccountId();
   const [modify]=useModifyOrderMutation(),[exit]=useExitOrderMutation();
@@ -92,14 +122,7 @@ export function useManagementSubmit() {
         const updated=after.find(o=>o.id===command.orderId);
         const closed=after.find(o=>o.status==='CLOSED'&&(!ids.has(o.id)||o.id===command.orderId));
         management.put({...result,status:'complete',...(command.action==='close'&&{remaining:updated?.status==='OPEN'?updated.lotSize:0}),...(command.action==='close'&&closed&&{exitPrice:closed.exitPrice,pnl:closed.pnl})});
-      }else{
-        mobileSocketService.ensureConnected();
-        if(command.action==='close')await exit({orderId:command.orderId,exitLotSize:command.lots!,idempotencyKey:result.key}).unwrap();
-        else await modify({orderId:command.orderId,cancelOrder:command.action==='cancel',...command.changes,idempotencyKey:result.key}).unwrap();
-        if(generation!==useAccountStore.getState().generation)return;
-        management.put({...result,status:'submitted'});
-        store.dispatch(tradingApi.util.invalidateTags(['Orders','Account','OrderHistory']));
-      }
+      }else if((await sendManagement(result,exit,modify)).status==='stale')return;
     }catch(error){
       if(generation!==useAccountStore.getState().generation)return;
       const unknown=!selection.practice&&classifyFailure(error)==='unknown';

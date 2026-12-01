@@ -21,7 +21,7 @@ import { useGetAllStocksQuery } from "@/store/api/tradingApi";
 
 import { validateTrade, TradeRequest } from "@/lib/contracts";
 import { isQuoteExecutable } from "@/lib/freshness";
-import { validateVolume, stepVolume, needsReview } from "@/lib/volume";
+import { validateVolume, stepVolume, needsReview, lotTyping } from "@/lib/volume";
 import { useExecutableQuote } from "@/hooks/useExecutableQuote";
 import { orderRisk, lotsForRisk } from "@/lib/risk";
 import { OrderReview } from "@/components/terminal/OrderReview";
@@ -193,7 +193,7 @@ export function OrderEntry({ docked = false }: { docked?: boolean }) {
             step={step}
             max={limits.max}
             value={volume}
-            onChange={(e) => setVolume(e.target.value)}
+            onChange={(e) => lotTyping(e.target.value) && setVolume(e.target.value)}
           />
           <button
             type="button"

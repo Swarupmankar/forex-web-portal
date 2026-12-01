@@ -6,7 +6,7 @@ import { Brand } from '@/components/terminal/Brand';
 import { useAccountStore } from '@/store/useAccountStore';
 import { useUIStore } from '@/store/useUIStore';
 import { accountKindLabel } from '@/lib/accountSessions';
-import { PORTAL_SIGN_IN, enterAccount } from '@/lib/portalHandoff';
+import { PORTAL_SIGN_IN, acceptHandoff, declineHandoff, enterAccount } from '@/lib/portalHandoff';
 
 // Shown instead of the terminal until a session exists, and when one ends. The terminal
 // has no login form: every new session starts from the client portal.
@@ -17,6 +17,16 @@ export function SessionGate() {
   const others = useAccountStore(useShallow(s => s.accounts.filter(a => !a.expired)));
   if (access === 'checking') return <div className="session-gate" role="status" aria-live="polite">
     <div className="session-gate-card"><Brand /><LoaderCircle className="spin session-gate-spinner" aria-hidden="true" /><p>Opening your trading account…</p></div>
+  </div>;
+  if (access === 'confirm') return <div className="session-gate session-entry">
+    <section className="session-gate-card" aria-labelledby="session-gate-title">
+      <Brand />
+      <span className="session-gate-icon"><LockKeyhole aria-hidden="true" /></span>
+      <h1 id="session-gate-title">Open this trading account?</h1>
+      <p>{message}</p>
+      <button className="button button-primary full-width" onClick={acceptHandoff}>Open account</button>
+      <button className="button button-outline full-width" onClick={declineHandoff}>Cancel</button>
+    </section>
   </div>;
   return <div className="session-gate session-entry">
 

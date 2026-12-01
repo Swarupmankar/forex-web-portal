@@ -12,7 +12,7 @@ import {useOrderSubmit} from '@/components/OrderEntry/useOrderSubmit';
 import {useOrderFlow} from '@/store/useOrderFlow';
 import {useWorkspaceStore} from '@/store/useWorkspaceStore';
 import {quickMarketRequest} from '@/lib/tradeExperience';
-import {needsReview} from '@/lib/volume';
+import {needsReview,lotTyping} from '@/lib/volume';
 
 // Quick market orders share the ticket's validated submission path.
 export function ChartTradeControls({symbol,picking,onPickToggle,onClearPick}: {
@@ -43,7 +43,7 @@ export function ChartTradeControls({symbol,picking,onPickToggle,onClearPick}: {
   return <>
     <div className="chart-order-actions" data-one-tap={oneTap.on} aria-label="Order controls">
       <button type="button" className="one-tap-toggle" aria-pressed={oneTap.on} onClick={()=>oneTap.set(!oneTap.on)} title="Trade from the chart at the displayed lot size"><Zap/><span>One tap {oneTap.on?'On':'Off'}</span></button>
-      {oneTap.on&&<label className="quick-lots"><span>Lots</span><input aria-label="One-tap lot size" type="number" inputMode="decimal" min={limits.min} max={limits.max} step={limits.step} value={volume} disabled={locked} onChange={e=>useUIStore.getState().setVolumeInput(e.target.value)}/></label>}
+      {oneTap.on&&<label className="quick-lots"><span>Lots</span><input aria-label="One-tap lot size" type="number" inputMode="decimal" min={limits.min} max={limits.max} step={limits.step} value={volume} disabled={locked} onChange={e=>lotTyping(e.target.value)&&useUIStore.getState().setVolumeInput(e.target.value)}/></label>}
       {(['SELL','BUY'] as const).map(side=>{
         const issue=oneTap.on?check(quickMarketRequest(symbol,side,volume)):null;
         const sending=inFlight&&receipt?.status==='sending'&&receipt.request.orderType===side&&receipt.request.symbol===symbol;

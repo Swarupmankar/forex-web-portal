@@ -166,6 +166,7 @@ test('missing per-exit profit and volume cannot duplicate an order aggregate',()
  assert.equal(missing.pnl,null); assert.equal(missing.lotSize,undefined);
  assert.ok(Number.isNaN(totalProfit(rows)));
  assert.equal(totalProfit([{pnl:5},{pnl:999,orderStatus:'CANCELLED'}]),5);
+ assert.ok(Number.isNaN(totalProfit([{pnl:5},{pnl:0,priced:false}])), 'an unpriced 0 makes the total unknown (NB-05)');
 });
 test('authoritative completed exit wins over a duplicate partial record, retaining swap and reason',()=>{
  const order={id:1,orderStatus:'COMPLETED',orderDetails:{orderExitEntries:[{id:3,pnl:12,swap:-.2,closeReason:'TP',exitLotSize:'.01',createdAt:'2026-11-03T10:00:00Z'}]}};

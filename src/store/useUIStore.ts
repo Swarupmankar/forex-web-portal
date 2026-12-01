@@ -61,13 +61,13 @@ interface UIState {
   setDepositModalOpen: (open: boolean) => void;
   // The terminal has no login of its own. 'checking' until a portal hand-off or a saved tab
   // session is found; 'ended' when the session expires or locks and the portal must reopen it.
-  access: 'checking' | 'granted' | 'ended' | 'welcome';
+  // 'confirm': a hand-off link waits for the client to confirm the account it opens (BB-12).
+  access: 'checking' | 'granted' | 'ended' | 'welcome' | 'confirm';
   welcome: () => void;
+  confirmHandoff: (message: string) => void;
   accessMessage: string;
   grantAccess: () => void;
   endSession: (message: string) => void;
-  profileModalOpen: boolean;
-  setProfileModalOpen: (open: boolean) => void;
 
   // Session
   isAuthenticated: boolean;
@@ -80,7 +80,7 @@ interface UIState {
 }
 
 export const useUIStore = create<UIState>((set, get) => ({
-  resetOrderDraft: () => set(s => ({ orderMode: 'MARKET', pendingOrderType:'LIMIT', pendingEntry:'', pickingEntry:false, selectedOrderSide: 'BUY', volumeInput: '0.01', volumeLots: 0.01, enableTPSL: false, takeProfit: '', stopLoss: '', oneClickTrading: false, oneClickClose: false, bottomTab: 'positions', profileModalOpen: false, orderDraftVersion:s.orderDraftVersion+1 })),
+  resetOrderDraft: () => set(s => ({ orderMode: 'MARKET', pendingOrderType:'LIMIT', pendingEntry:'', pickingEntry:false, selectedOrderSide: 'BUY', volumeInput: '0.01', volumeLots: 0.01, enableTPSL: false, takeProfit: '', stopLoss: '', oneClickTrading: false, oneClickClose: false, bottomTab: 'positions', orderDraftVersion:s.orderDraftVersion+1 })),
   activeSymbol: 'XAUUSD',
   chartSymbols: ['XAUUSD'],
   setActiveSymbol: (symbol) => set(s => ({activeSymbol:symbol,chartSymbols:s.chartSymbols.includes(symbol)?s.chartSymbols:[...s.chartSymbols.slice(-5),symbol],...(symbol !== s.activeSymbol && {pendingEntry:'',pickingEntry:false,orderMode:'MARKET',pendingOrderType:'LIMIT',stopLoss:'',takeProfit:'',enableTPSL:false})})),
@@ -141,12 +141,11 @@ export const useUIStore = create<UIState>((set, get) => ({
   depositModalOpen: false,
   setDepositModalOpen: (open) => set({ depositModalOpen: open }),
   welcome: () => set({ access:'welcome',accessMessage:'' }),
+  confirmHandoff: (message) => set({ access: 'confirm', accessMessage: message }),
   access: 'checking',
   accessMessage: '',
   grantAccess: () => set({ access: 'granted', accessMessage: '' }),
-  endSession: (message) => set({ access: 'ended', accessMessage: message, oneClickTrading: false, oneClickClose: false, depositModalOpen: false, profileModalOpen: false }),
-  profileModalOpen: false,
-  setProfileModalOpen: (open) => set({ profileModalOpen: open }),
+  endSession: (message) => set({ access: 'ended', accessMessage: message, oneClickTrading: false, oneClickClose: false, depositModalOpen: false }),
 
   isAuthenticated: false,
   setIsAuthenticated: (auth) => set({ isAuthenticated: auth }),

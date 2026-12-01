@@ -56,7 +56,8 @@ export function historyRows(response?: OrderHistoryResponseDTO): Order[] {
 export function totalProfit(orders: Order[]): number {
   return orders.filter(o => !String(o.orderStatus ?? o.status).toUpperCase().includes('CANCEL'))
     .reduce((total, o) => {
-      const raw = o.pnl ?? o.profit;
+      // An unpriced position's 0 is not a 0 (NB-05): the total is then unknown, shown as a dash.
+      const raw = o.priced === false ? null : o.pnl ?? o.profit;
       return total + (raw == null || raw === '' ? NaN : Number(raw));
     }, 0);
 }

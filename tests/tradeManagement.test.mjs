@@ -135,7 +135,7 @@ globalThis.__managementFixture=fixtureState;
 const fixtures=(...names)=>uri(names.map(name=>`export const ${name}=globalThis.__managementFixture.${name};`).join('\n'));
 const modules={react:fixtures('useEffect','useRef'),'@/store/useWorkspaceStore':fixtures('useWorkspaceStore'),'@/store/useTradeManagement':fixtures('useTradeManagement'),'@/store/useAccountStore':fixtures('useAccountStore'),'@/store/usePracticeStore':fixtures('usePracticeStore'),'@/store/useOrderFlow':fixtures('useOrderFlow'),'@/store/useUIStore':fixtures('useUIStore'),'@/store':fixtures('store'),'@/store/api/tradingApi':fixtures('tradingApi','useGetOpenOrdersQuery','useGetOrderHistoryQuery','useModifyOrderMutation','useExitOrderMutation'),'./useExecutionPolicy':fixtures('useExecutionPolicy'),'./useTradingAccountId':fixtures('useTradingAccountId'),'./useExecutableQuote':fixtures('executableQuote'),'@/lib/market':fixtures('errorMessage'),'@/services/mobileSocket':fixtures('mobileSocketService')};
 const hookURL=uri(source('hooks/useTradeManagement.ts').replace(/from\s+(['"])([^'"]+)\1/g,(_,q,name)=>'from '+JSON.stringify(modules[name]??local(name.slice(2)+'.ts'))));
-const {useManagementSubmit}=await import(hookURL);
+const {useManagementSubmit,sendManagement}=await import(hookURL);
 function reset(){management.getState().reset();flow.setState(flow.getInitialState(),true);policy={practice:false,canManage:true};account={generation:1};rows=[order];history={};calls=[];reply=async()=>({accepted:true});paperState={mode:'connected',account:{orders:[]}};quickSettings={oneClickClose:false};workspaceSettings={oneClickClosePractice:false};opened=[];notices=[];}
 
 const quickModules={...modules,'./useTradeManagement':hookURL,'@/lib/openTradeManagement':fixtures('openTradeManagement')};
@@ -216,12 +216,13 @@ const mocks={
   '@/lib/positionPnl':positions,'@/lib/connectedOrders':connected,'@/lib/tradeManagement':logic,
   '@/lib/contracts':{shiftPendingEntry},'@/lib/freshness':await import(local('lib/freshness.ts')),'@/lib/practice':engine,
   '@/lib/tradingWorkflow':{showActivity(){},viewInstrument(){}},'@/lib/openTradeManagement':{openTradeManagement(){}},
-  './InstrumentIcon':{InstrumentIcon:()=>null},'./CloseVolumePresets':component('components/terminal/CloseVolumePresets.tsx',{'@/lib/volume':volume}),
+  './InstrumentIcon':{InstrumentIcon:()=>null},'./CloseVolumePresets':component('components/terminal/CloseVolumePresets.tsx',{'@/lib/volume':volume}),'@/lib/volume':volume,
 };
 const {ManagementEditor,ManagementOutcome}=component('components/terminal/TradeManagementTicket.tsx',mocks);
 const renderEditor=(selection=selected(),current=order)=>renderToStaticMarkup(React.createElement(ManagementEditor,{selection,current,refresh(){}}));
-test('the rendered close ticket shows full and partial controls, exact remainder and indicative bid-side P&L',()=>{
-  reset();const html=renderEditor();
+test('the rendered close ticket shows full and partial controls, exact remainder and the backend P&L',()=>{
+  // A filled position's P&L is the backend's live figure (live-positions), not valued in the browser.
+  reset();const live={...order,pnl:-3},html=renderEditor({...selected(),order:live},live);
   assert.match(html,/Full close/);assert.match(html,/Partial close/);assert.match(html,/Close full position · 0.03 lots/);
   assert.match(html,/Remaining<\/dt><dd>0 lots/);assert.match(html,/−\$3.00/);
   assert.match(html,/Bid · sell to close/);assert.match(html,/remaining position keeps|closes the full position/);
@@ -256,4 +257,34 @@ test('result UI distinguishes requested, partially closed, fully closed and unce
     if(r.status==='unconfirmed'){assert.match(html,/cannot be repeated yet/);assert.doesNotMatch(html,/Manage remaining trade/);}
   }
   const filled=renderToStaticMarkup(React.createElement(ManagementOutcome,{result:result('cancel',{status:'changed'}),current:order,refresh(){},onBack(){}}));assert.match(filled,/Manage filled position/);
+});
+
+test('the ticket and the positions table share one close path: reconnect first, same request, same receipt (NB-10)',async()=>{
+  reset();
+  const steps=[],dispatched=[];
+  const socket=fixtureState.mobileSocketService.ensureConnected,dispatch=fixtureState.store.dispatch;
+  fixtureState.mobileSocketService.ensureConnected=()=>steps.push('connect');
+  fixtureState.store.dispatch=action=>dispatched.push(action);
+  let answer=async()=>({});
+  const exit=args=>({unwrap:async()=>{steps.push('exit');calls.push({kind:'exit',...args});return answer();}});
+  const modify=args=>({unwrap:async()=>{steps.push('modify');calls.push({kind:'modify',...args});return answer();}});
+  const receipt=key=>({key,before:order,command:{action:'close',orderId:String(order.id),lots:0.5,changes:{}},practice:false,accountId:77,generation:1,startedAt:Date.now(),knownExits:[],status:'sending'});
+  try{
+    management.getState().put(receipt('k1'));
+    assert.deepEqual(await sendManagement(receipt('k1'),exit,modify),{status:'submitted'});
+    assert.deepEqual(steps,['connect','exit']);
+    assert.deepEqual(calls[0],{kind:'exit',orderId:String(order.id),exitLotSize:0.5,idempotencyKey:'k1'});
+    assert.equal(management.getState().results[String(order.id)].status,'submitted');
+    assert.ok(dispatched.some(d=>d.tags?.includes('Orders')));
+    reset();answer=async()=>{throw {status:400,data:{message:'Order no longer open'}};};
+    assert.equal((await sendManagement(receipt('k2'),exit,modify)).status,'rejected');
+    assert.equal(management.getState().results[String(order.id)].message,'Order no longer open');
+    reset();answer=async()=>{throw {status:'TIMEOUT_ERROR'};};
+    assert.equal((await sendManagement(receipt('k3'),exit,modify)).status,'checking');
+    assert.equal(management.getState().results[String(order.id)].status,'checking');
+  }finally{fixtureState.mobileSocketService.ensureConnected=socket;fixtureState.store.dispatch=dispatch;}
+  // The positions table (row Close, Close all, Close losing...) must send through this same function.
+  const table=readFileSync(new URL('components/PositionsTable/PositionsTable.tsx',root),'utf8');
+  assert.ok(table.includes('sendManagement(receipt, exit, modify)'));
+  assert.ok(!table.includes('await exit(')&&!table.includes('await modify('),'no second copy of the close request');
 });

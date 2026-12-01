@@ -187,7 +187,7 @@ export function TradingChart() {
     const accountId = useTradingAccountId();
     const connectedOrders = useMemo(() => ownOrders([...(serverOrders.currentData?.openOrders ?? []), ...(serverOrders.currentData?.pendingOrders ?? [])], accountId).filter(o => o.symbol === symbol).map(o => withInstrument(o, instrument(o.symbol))), [serverOrders.currentData, symbol, accountId, instrument]);
     // Other watchlist ticks must not redraw this chart. Keep USD conversion legs
-    // subscribed too, so cross-currency positions still update their P&L correctly.
+    // subscribed too, so what-if P&L at a dragged SL / TP converts cross-currency positions.
     const valuationSymbols = useMemo(() => [symbol, ...conversionSymbols(connectedOrders)], [symbol, connectedOrders]);
     const livePrices = usePriceStore(useShallow(s => Object.fromEntries(valuationSymbols.map(key => [key, s.prices[key]]))));
     const positions = useMemo(() => practice ? paper.filter(o => o.symbol === symbol && (o.status === 'OPEN' || o.status === 'PENDING')) : chartOrders(connectedOrders), [paper, practice, symbol, connectedOrders]);
@@ -211,6 +211,8 @@ export function TradingChart() {
         pnl: (view: import('@/lib/practice').PracticeOrder, price?: number) => {
             const raw = connectedOrders.find(o => String(o.id) === view.id);
             if (!raw) return NaN;
+            // A filled position's P&L now is the backend's; only what-if levels are estimated here.
+            if (price === undefined && view.status !== 'PENDING') return raw.priced === false || raw.pnl == null ? NaN : Number(raw.pnl);
             const projection = view.status === 'PENDING' ? { ...raw, orderDetails: { ...raw.orderDetails, entryPrice: view.openPrice } } : raw;
             return runningPnl(projection, price === undefined ? livePrices : { ...livePrices, [raw.symbol]: { bid: price, ask: price } });
         },

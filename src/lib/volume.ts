@@ -45,3 +45,10 @@ export function closeVolumePresets(open: number): { lots: number; label: string 
         return [{ lots, label: `${fraction === 1 ? 'All' : `${fraction * 100}%`} · ${lots.toFixed(2)} lots` }];
     });
 }
+// Lots go to the engine with at most 2 decimals; typing a third one is ignored, as in the mobile app (WT-11).
+export const lotTyping = (value: string) => /^\d*\.?\d{0,2}$/.test(value);
+// The backend stores lots with database precision ("1.00000000"); lots move in 0.01 steps, so show two decimals (WT-19).
+export const formatLots = (value: unknown) => {
+  const n = value === null || value === undefined || value === "" ? NaN : Number(value);
+  return Number.isFinite(n) ? n.toFixed(2) : "—";
+};

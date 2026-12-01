@@ -87,7 +87,10 @@ export interface Order {
   closeReason?: string;
   commission?: number;
   marginRequired?: string | number;
+  /** Margin this position holds now, scaled to the lots still open. */
   marginInUse?: string | number;
+  /** Open positions: false while the backend had no fresh quote, so pnl is 0, not live. */
+  priced?: boolean;
   profit?: number;
   pnl?: string | number | null;
   status?: PositionStatus | string;
@@ -100,8 +103,13 @@ export interface Order {
 export interface OrderlistResponseDTO {
   openOrders?: Order[];
   pendingOrders?: Order[];
+  /** Free funds; margin in use is not in it. */
   balance?: string | number;
-  marginUsed?: string | number;
+  /** balance + margin: what the portal's Performance page calls the balance. */
+  totalBalance?: number;
+  margin?: string | number;
+  equity?: number;
+  floatingPnl?: number;
   freeMargin?: string | number;
   marginLevel?: string | number | null;
 }

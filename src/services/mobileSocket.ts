@@ -8,9 +8,12 @@ import { useTradeManagement } from '@/store/useTradeManagement';
 import { useSessionServices } from "@/store/useSessionServices";
 import { store } from "@/store";
 import { refreshTradingState, tradingApi } from "@/store/api/tradingApi";
+import { normalizeOrderlist } from "@/lib/contracts";
 import { tradingToken } from "@/store/useAccountStore";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import { useOrderFlow } from '@/store/useOrderFlow';
+import { create } from "zustand";
+import { liveSocketBase } from "@/lib/liveSocketBase";
 
 export type MobileNotificationEvent =
   | 'ORDER_FILLED'
@@ -50,6 +53,7 @@ function show(p: MobileNotificationPayload) {
 }
 
 class MobileSocketService {
+  constructor(private url: () => string | undefined, private onPayload: (payload: any) => void, private onDown?: () => void) {}
   private ws: WebSocket | null = null;
   private token = "";
   private attempt = 0;
@@ -65,6 +69,7 @@ class MobileSocketService {
   }
 
   public stop() {
+    this.onDown?.();
     if (this.retry) clearTimeout(this.retry);
     this.retry = null;
     this.token = "";
@@ -86,9 +91,9 @@ class MobileSocketService {
   }
 
   private open() {
-    const ENGINE_URL = useSessionServices.getState().binding?.engineBase;
-    if (!this.token || !ENGINE_URL || typeof WebSocket === "undefined") return;
-    const ws = new WebSocket(`${ENGINE_URL.replace(/^http/i, "ws")}/ws/mobile?token=${encodeURIComponent(this.token)}`);
+    const url = this.url();
+    if (!this.token || !url || typeof WebSocket === "undefined") return;
+    const ws = new WebSocket(`${url}?token=${encodeURIComponent(this.token)}`);
     this.ws = ws;
     ws.onmessage = (event) => {
       if (this.ws !== ws) return;
@@ -98,21 +103,15 @@ class MobileSocketService {
       } catch {
         return;
       }
-      if (payload?.type === "connected") {
-        this.attempt = 0;
-        refetchAccount();
-      } else if (payload?.type === "auth_error") {
-        // The token was refused; the server closes next. Retrying the same token cannot help.
-        this.authRejected = true;
-      } else if (payload?.type === "notification") {
-        if(payload.data && typeof payload.data==='object' && Number.isFinite(payload.tradingAccountId)) useOrderFlow.getState().receive(payload);
-        show(payload as MobileNotificationPayload);
-        refetchAccount();
-      }
+      if (payload?.type === "connected") this.attempt = 0;
+      // The token was refused; the server closes next. Retrying the same token cannot help.
+      if (payload?.type === "auth_error") this.authRejected = true;
+      else this.onPayload(payload);
     };
     ws.onclose = (event) => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.onDown?.();
       if (this.authRejected || !this.token) return;
       // 1001 is a deliberate server shutdown (a deploy): a short, quiet backoff.
       const delay = event.code === 1001 ? 1500 : Math.min(1000 * 2 ** this.attempt++, 15000) * (0.5 + Math.random() / 2);
@@ -124,4 +123,35 @@ class MobileSocketService {
   }
 }
 
-export const mobileSocketService = new MobileSocketService();
+const wsUrl = (base: string | undefined, path: string) => (base ? `${base.replace(/^http/i, "ws")}${path}` : undefined);
+
+// Trading-engine notifications: fills, rejections, stops.
+export const mobileSocketService = new MobileSocketService(
+  () => wsUrl(useSessionServices.getState().binding?.engineBase, "/ws/mobile"),
+  (payload) => {
+    if (payload?.type === "connected") refetchAccount();
+    else if (payload?.type === "notification") {
+      if(payload.data && typeof payload.data==='object' && Number.isFinite(payload.tradingAccountId)) useOrderFlow.getState().receive(payload);
+      show(payload as MobileNotificationPayload);
+      refetchAccount();
+    }
+  },
+);
+
+const BACKEND_URL = liveSocketBase(process.env.NEXT_PUBLIC_BACKEND_URL);
+
+// True while the live-positions socket is delivering pushes; the HTTP poll then slows to a fallback (NB-06).
+// shortcut: a socket that stays open but stops pushing keeps this true; the 30 s poll still refreshes.
+export const useLivePositions = create<{ live: boolean }>(() => ({ live: false }));
+
+// Live P&L, equity and margin: the backend pushes GET /v1/users/order/live-positions, marked to
+// market, straight into the cache every panel already reads. An entry exists only while subscribed.
+export const livePositionsSocketService = new MobileSocketService(
+  () => wsUrl(BACKEND_URL, "/ws/live-positions"),
+  (payload) => {
+    if (payload?.type !== "live_positions" || !payload.data) return;
+    store.dispatch(tradingApi.util.updateQueryData("getOpenOrders", undefined, () => normalizeOrderlist(payload.data)));
+    if (!useLivePositions.getState().live) useLivePositions.setState({ live: true });
+  },
+  () => { if (useLivePositions.getState().live) useLivePositions.setState({ live: false }); },
+);

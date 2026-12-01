@@ -6,6 +6,7 @@ import { useMarketDisplay } from '@/hooks/useMarketDisplay';
 import { orderEntry } from '@/lib/connectedOrders';
 import {X,ChartCandlestick,SlidersHorizontal} from 'lucide-react';
 import {useEffect,useRef} from 'react';
+import { formatLots } from '@/lib/volume';
 
 const amount = (value: unknown) => value == null || value === '' || !Number.isFinite(Number(value)) ? '—'
   : Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -25,7 +26,7 @@ export function TradeDetails({order:o,onClose,embedded=false,onChart,onEdit,onEx
   const fields = [
     ['Status', o.closeReason ?? (exited && ['OPEN', 'PARTIALLY_COMPLETED'].includes(o.orderStatus ?? '') ? 'Partial close' : o.orderStatus ?? o.status ?? '—')],
     ['Side', String(o.orderType).replaceAll('_', ' ')],
-    [cancelled ? 'Cancelled volume' : exited ? 'Closed volume' : 'Volume', `${o.lotSize ?? o.volume ?? '—'} lots`],
+    [cancelled ? 'Cancelled volume' : exited ? 'Closed volume' : 'Volume', `${formatLots(o.lotSize ?? o.volume)} lots`],
     ['Entry', formatPrice(orderEntry(o), o.symbol)],
     ...(exited ? [['Exit', price(o.orderDetails?.exitPrice ?? (o as Order & {exitPrice?:number}).exitPrice)]] : [['Used margin · USD', amount(o.marginInUse)]]),
     ['Stop loss', price(o.sl ?? o.stopLoss)], ['Take profit', price(o.tp ?? o.takeProfit)],

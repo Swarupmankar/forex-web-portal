@@ -109,9 +109,13 @@ export class AccountSessionVault {
   activate(id: string) {
     if (!this.sessions.get(id)?.token) throw new Error('Reconnect this trading account to continue.');
     this.activeId = id;
+    this.practice = false;
     this.generation++;
   }
-  invalidate() { this.generation++; }
+  // Practice: no broker account stays active; its token is kept for switching back.
+  // Remembered for the tab so a reload stays in practice (WT-05).
+  practice = false;
+  invalidate() { this.activeId = ''; this.practice = true; this.generation++; }
   // Drops the token but keeps broker, server and username, marked expired.
   expire(id: string) {
     const current = this.sessions.get(id);
@@ -127,7 +131,7 @@ export class AccountSessionVault {
     const current = this.sessions.get(id);
     if (current) this.sessions.set(id, { ...current, account: accountDetails(data, current.account) });
   }
-  serialize() { return JSON.stringify({ version: 1, activeId: this.activeId, sessions: [...this.sessions.values()] }); }
+  serialize() { return JSON.stringify({ version: 1, activeId: this.activeId, practice: this.practice, sessions: [...this.sessions.values()] }); }
   restore(raw: string | null) {
     if (!raw) return;
     try {
@@ -143,7 +147,26 @@ export class AccountSessionVault {
         this.sessions.set(restored.account.id, expired ? { token: '', account: { ...restored.account, expired: true } } : restored);
       }
       this.activeId = this.sessions.get(v.activeId)?.token ? v.activeId : '';
+      this.practice = v.practice === true;
       this.generation++;
     } catch { /* Invalid storage never creates an authenticated account. */ }
   }
+}
+
+/**
+ * Whether a redeemed hand-off must be confirmed before it is used (BB-12). A code is not tied
+ * to the browser that asked for it, so a link someone else sent could open their account in
+ * this tab. Ask when the link did not come from the client portal, or when this tab is signed
+ * in to other accounts and the link is for none of them. A normal Trade click opens directly.
+ */
+export function handoffCheck(response: unknown, held: TradingAccount[], fromPortal: boolean): { ask: false } | { ask: true; message: string } {
+  const { sessions, activeId } = handoffSessions(response);
+  const active = sessions.find(s => s.account.id === activeId)!.account;
+  const signedIn = held.filter(a => !a.expired);
+  const otherUser = signedIn.length > 0 && !sessions.some(s => signedIn.some(a => a.id === s.account.id));
+  if (fromPortal && !otherUser) return { ask: false };
+  const name = `${accountKindLabel(active.kind)} account ${active.nickname || active.username}`;
+  return { ask: true, message: otherUser
+    ? `This link opens ${name}, which is not one of the accounts signed in here. Open it only if you pressed Trade in your own client portal.`
+    : `This link did not come from your client portal. It opens ${name}. Open it only if you pressed Trade in your own client portal.` };
 }

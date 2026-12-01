@@ -23,6 +23,7 @@ import {openTradeManagement} from '@/lib/openTradeManagement';
 import type {Order} from '@/types/trading';
 import {InstrumentIcon} from './InstrumentIcon';
 import {CloseVolumePresets} from './CloseVolumePresets';
+import {lotTyping} from '@/lib/volume';
 
 const money=(value?:number)=>value==null||!Number.isFinite(value)?'—':`${value<0?'−':value>0?'+':''}$${Math.abs(value).toFixed(2)}`;
 export function TradingTicket() {
@@ -62,7 +63,10 @@ export function ManagementEditor({selection,current,refresh}:{selection:Manageme
   const observed=current??order;
   const valued={...withInstrument(observed,meta),contractSize:practice?PRACTICE_CONTRACTS[order.symbol]:observed.contractSize??meta.contractSize,orderDetails:{...observed.orderDetails,entryPrice:action==='edit'&&pending&&Number(entry)>0?Number(entry):orderEntry(observed)}};
   const fresh=isQuoteExecutable(quote,now),priceMap=practice?paperQuotes:prices;
-  const pnl=fresh?runningPnl({...valued,lotSize:action==='close'?amount:open},priceMap):NaN;
+  // A filled connected position uses the backend's live P&L, pro rata for a partial close;
+  // practice and unfilled pending orders have none, so theirs stays a what-if estimate.
+  const serverPnl=!practice&&!pending&&observed.priced!==false&&observed.pnl!=null&&open>0?Number(observed.pnl)*(action==='close'?amount:open)/open:NaN;
+  const pnl=!practice&&!pending?serverPnl:fresh?runningPnl({...valued,lotSize:action==='close'?amount:open},priceMap):NaN;
   const atLevel=(text:string)=>fresh&&Number(text)>0?runningPnl(valued,{...priceMap,[order.symbol]:{bid:Number(text),ask:Number(text)}}):NaN;
   useEffect(()=>{heading.current?.focus();const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[]);
   useEffect(()=>{if(selection.focus&&!result)document.getElementById(`manage-${selection.focus}`)?.focus();},[selection.focus,result]);
@@ -96,7 +100,7 @@ export function ManagementEditor({selection,current,refresh}:{selection:Manageme
         </>}
         {action==='close'&&<>
           <div className="segmented" aria-label="Close amount"><button type="button" aria-pressed={amount===open} onClick={()=>setLots(String(open))}>Full close</button><button type="button" aria-pressed={amount<open} disabled={open<.02} onClick={()=>setLots((Math.max(.01,Math.floor(open*50)/100)).toFixed(2))}>Partial close</button></div>
-          <label className="field-label" htmlFor="manage-lots">Volume to close <span>of {open} lots</span></label><input id="manage-lots" className="management-volume" type="number" min="0.01" step="0.01" max={open} value={lots} onChange={e=>setLots(e.target.value)} aria-invalid={!!breakdown.error}/>
+          <label className="field-label" htmlFor="manage-lots">Volume to close <span>of {open} lots</span></label><input id="manage-lots" className="management-volume" type="number" min="0.01" step="0.01" max={open} value={lots} onChange={e=>lotTyping(e.target.value)&&setLots(e.target.value)} aria-invalid={!!breakdown.error}/>
           <CloseVolumePresets open={open} value={lots} onChange={setLots}/>
           <dl className="detail-list management-close-summary"><div><dt>Closing</dt><dd>{Number.isFinite(amount)?amount:'—'} lots</dd></div><div><dt>Remaining</dt><dd>{breakdown.remaining??'—'} lots</dd></div><div><dt>Indicative P&L</dt><dd className={pnl>=0?'positive':'negative'}>{money(pnl)}</dd></div></dl>
           <p className="helper">{breakdown.remaining===0?'This closes the full position.':'The remaining position keeps its existing SL/TP.'} The final price and P&L are confirmed after execution.</p>

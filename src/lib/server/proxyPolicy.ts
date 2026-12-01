@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 // Request policy for the /api/trading proxy: allowlist, body schemas, trading mode,
 // origin checks and rate limiting. Server-only and dependency-free (no imports), so
 // the tests can transpile and load it directly.
@@ -37,7 +38,7 @@ export const MESSAGES = {
   notJson: "Requests must be sent as JSON.",
   tooLarge: "Request is too large.",
   invalidJson: "The request body is not valid JSON.",
-  invalidIdempotencyKey: "The Idempotency-Key header is invalid.",
+  invalidIdempotencyKey: "The Idempotency-Key header is missing or invalid.",
   rateLimited: "Too many requests. Please wait a moment and try again.",
 } as const;
 
@@ -47,15 +48,14 @@ export const READ_PATHS = new Set([
   "v1/users/trading/account",
   "v1/users/watchlist/added-stocks",
   "v1/users/watchlist/all-stocks",
-  "v1/users/order/orders",
+  "v1/users/order/live-positions",
   "v1/users/order/orders-history",
-  "v1/chart/historical",
   "chart/history",
   "session/services",
-  "users/user-profile",
 ]);
 export const MUTATIONS: Record<string, RegExp> = {
-  POST: /^(v1\/users\/trading\/web-session\/redeem|v1\/users\/watchlist\/add-stock|v1\/users\/order\/(place-order|exit-order))$/,
+  // web-session/logout|closing|resume end a terminal session early; no body (web-session-revocation.ts on the backend).
+  POST: /^(v1\/users\/trading\/web-session\/(redeem|logout|closing|resume)|v1\/users\/watchlist\/add-stock|v1\/users\/order\/(place-order|exit-order))$/,
   PATCH: /^v1\/users\/watchlist\/add-favorite$/,
   DELETE: /^v1\/users\/watchlist\/delete-stock\/\d+$/,
   PUT: /^v1\/users\/order\/modify\/\d+$/,
@@ -216,10 +216,10 @@ export const validIdempotencyKey = (value: string) =>
 
 const MODES: readonly TradingMode[] = ["enabled", "close-only", "halted"];
 
-/** Unset means development; an unrecognised value fails safe as production. */
+/** Unset means production in a production build (WT-15) and development under `next dev`; an unrecognised value fails safe as production. */
 export function deployEnv(env: EnvLike): DeployEnv {
   const value = env.DEPLOY_ENV?.trim().toLowerCase();
-  if (!value) return "development";
+  if (!value) return env.NODE_ENV === "production" ? "production" : "development";
   return value === "production" || value === "staging" || value === "development"
     ? value
     : "production";
@@ -323,11 +323,17 @@ export function sameOrigin(
 // ---------------------------------------------------------------------------
 // Rate limiting.
 
-/** Requests per client IP per minute. */
-export const RATE_LIMITS = { login: 5, order: 60, default: 300 } as const;
-export type RateBucket = keyof typeof RATE_LIMITS;
-export const rateBucket = (kind: RouteKind): RateBucket =>
-  kind === "login" ? "login" : kind === "order" ? "order" : "default";
+/**
+ * Requests per minute, per trading account, never per IP: many clients share one office or
+ * mobile-network address (WT-14). Orders count per account after the backend has confirmed
+ * the token (resolveSessionServices); reads count per token. The hand-off has no limit here:
+ * its code is 256 random bits, single use and 60 s long, and the backend limits code creation.
+ * Order budget covers "Close all" on a large book (one request per position).
+ */
+export const RATE_LIMITS = { order: 120, default: 300 } as const;
+// Key for a bearer token: a hash, so raw tokens never sit in limiter memory.
+export const tokenKey = (authorization: string | null) =>
+  authorization ? createHash("sha256").update(authorization).digest("base64url").slice(0, 32) : "anonymous";
 
 /**
  * Fixed-window counter per key. State lives in this process only, so each server

@@ -44,7 +44,7 @@ export function parseServerEnv(env: EnvLike): ServerConfig {
   if (declared && declared !== deploy)
     warnings.push(`Unknown DEPLOY_ENV "${env.DEPLOY_ENV}"; treating it as production.`);
   if (!declared && env.NODE_ENV === "production")
-    warnings.push("DEPLOY_ENV is not set; defaulting to development. Set DEPLOY_ENV=production on live deployments.");
+    warnings.push("DEPLOY_ENV is not set; treating this production build as production. Set DEPLOY_ENV explicitly.");
   const allowed = list(env.BACKEND_ALLOWED_HOSTS);
   // Returns the parsed URL, or the reason it must not be used.
   const check = (name: string, raw: string | undefined): URL | string => {

@@ -10,7 +10,8 @@ import { switchTradingAccount, disconnectTradingAccount } from '@/lib/accountSwi
 import { PORTAL_SIGN_IN, goToPortalSignIn } from '@/lib/portalHandoff';
 import { accountKindLabel, type TradingAccount } from '@/lib/accountSessions';
 import { practiceMetrics } from '@/lib/practice';
-import { CLIENT_PORTAL, TRADING_ENABLED } from '@/lib/market';
+import { CLIENT_PORTAL } from '@/lib/market';
+import { useTradingStatus } from '@/store/useTradingStatus';
 
 export interface AccountSummary {
   balance?: number; equity?: number; freeMargin?: number;
@@ -38,6 +39,8 @@ export function AccountSwitcher(summary: AccountSummary) {
   const [open, setOpen] = useState(false), [reset, setReset] = useState(false);
   const { accounts, activeId, hydrated } = useAccountStore();
   const mode = usePracticeStore(s => s.mode);
+  // The server's live kill switch, not the build-time flag (WT-10).
+  const tradingMode = useTradingStatus(s => s.status?.mode);
   const paper = usePracticeStore(s => s.account), quotes = usePracticeStore(s => s.quotes);
   const metrics = practiceMetrics(paper, quotes);
   const active = accounts.find(a => a.id === activeId);
@@ -65,7 +68,7 @@ export function AccountSwitcher(summary: AccountSummary) {
       <div className="account-summary">
         <div className="account-summary-title"><span className={`account-kind-tag is-${practice ? 'practice' : active?.kind || 'unknown'}`}>{kind}</span><span>{name}</span>{!practice && active && <button className="icon-button" aria-label="Refresh account balances" onClick={summary.onRefresh} disabled={summary.loading}><RefreshCw className={summary.loading ? 'spin' : ''}/></button>}</div>
         <dl className="switcher-metrics"><div><dt>Balance{currency ? ` (${currency})` : ''}</dt><dd>{money(summary.balance, currency)}</dd></div><div><dt>Equity</dt><dd>{money(summary.equity, currency)}</dd></div><div><dt>Free margin</dt><dd>{money(summary.freeMargin, currency)}</dd></div></dl>
-        <p>{practice ? 'Virtual funds · simulated prices' : !active ? 'Connect an account to load balances and positions' : !TRADING_ENABLED ? 'Account connected · trading temporarily unavailable' : 'Connected trading account'}</p>
+        <p>{practice ? 'Virtual funds · simulated prices' : !active ? 'Connect an account to load balances and positions' : tradingMode === 'enabled' ? 'Connected trading account' : tradingMode === 'close-only' ? 'Account connected · closing positions only' : 'Account connected · trading temporarily unavailable'}</p>
         {summary.error && <p className="form-error" role="alert">Balances could not load. Refresh to try again.</p>}
       </div>
       <div className="account-list-heading"><h3>Your workspace</h3><span>{accounts.length + 1} {accounts.length ? 'accounts' : 'account'}</span></div>
