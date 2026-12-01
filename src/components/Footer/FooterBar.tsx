@@ -4,6 +4,7 @@ import { usePriceStore } from "@/store/usePriceStore";
 import { DEVELOPMENT_FEED, PREVIEW_FEED } from "@/lib/market";
 import { QUOTE_STALE_MS } from "@/lib/freshness";
 import { usePracticeStore } from "@/store/usePracticeStore";
+import { useDemoAccount } from "@/hooks/useAccountAccess";
 export function FooterBar() {
   return <footer className="terminal-footer desktop-footer">
     <span>Movement Markets · Web terminal</span><FeedStatus />
@@ -12,6 +13,7 @@ export function FooterBar() {
 
 function FeedStatus() {
   const practice = usePracticeStore(s => s.mode === "practice");
+  const demo = !!useDemoAccount();
   const connection = usePriceStore((s) => s.connection),
     last = usePriceStore((s) => s.lastReceivedAt);
   const [now, setNow] = useState(0);
@@ -27,7 +29,7 @@ function FeedStatus() {
           className={`status-dot ${(practice || connection === "connected" && !stale) ? "connected" : ""}`}
         />
         <span>
-          {practice ? "Practice · simulated prices" : PREVIEW_FEED
+          {demo ? "Demo data · simulated prices" : practice ? "Practice · simulated prices" : PREVIEW_FEED
             ? "Preview"
             : connection === "connected"
               ? stale

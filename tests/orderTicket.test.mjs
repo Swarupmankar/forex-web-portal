@@ -209,6 +209,7 @@ const mocks={
   '@/lib/accountSessions':{accountKindLabel:()=> 'Real'},
   './useOrderSubmit':{useOrderSubmit:()=>({submit(){throw Error('Render must never submit');},check:()=>null,submitting:false,canExecute:policy.canPlace,practice:false,policy,spec:()=>({min:.01,max:50,step:.01}),specReady:true})},
   '@/store/useOrderFlow':{useOrderFlow:selectFlow},
+  '@/hooks/useAccountAccess':{useDemoAccount:()=>undefined},
 };
 const {OrderEntry}=component('components/OrderEntry/OrderEntry.tsx',mocks);
 const renderTicket=()=>renderToStaticMarkup(React.createElement(OrderEntry,{docked:true}));

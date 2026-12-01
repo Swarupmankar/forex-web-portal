@@ -29,6 +29,8 @@ import {
 } from "@/store/api/tradingApi";
 import { subscribeSymbol, unsubscribeSymbol } from "@/services/priceSocket";
 import { INSTRUMENTS, SAMPLE_QUOTES, PREVIEW_FEED, errorMessage } from "@/lib/market";
+import { useAccountAccess, useDemoAccount } from "@/hooks/useAccountAccess";
+import { READ_ONLY_EDIT_BLOCKED } from "@/lib/accountPermissions";
 import { InstrumentIcon } from "@/components/terminal/InstrumentIcon";
 import { QUOTE_STALE_MS } from "@/lib/freshness";
 import type { SymbolItem } from "@/types/trading";
@@ -49,6 +51,8 @@ function MarketRow({
   saved,
   revealed,
   fullPage = false,
+  locked,
+  noTrade = false,
 }: {
   item: SymbolItem;
   preview: boolean;
@@ -61,6 +65,10 @@ function MarketRow({
   saved?: boolean;
   revealed?: boolean;
   fullPage?: boolean;
+  // Why the saved watchlist can't be changed (read-only login); the reason doubles as the tooltip.
+  locked?: string;
+  // Copy accounts have no order ticket.
+  noTrade?: boolean;
 }) {
   const { formatPrice } = useMarketDisplay();
   const live = usePriceStore((s) => s.prices[item.symbol]);
@@ -70,7 +78,7 @@ function MarketRow({
   if (fullPage) return <tr className={selected ? 'selected' : ''}>
     <td><button className={`row-action favorite ${item.isFavorite ? 'is-favorite' : ''}`}
       aria-label={`${item.isFavorite ? 'Unfavorite' : 'Favorite'} ${item.symbol}`}
-      aria-pressed={!!item.isFavorite} disabled={adding} onClick={onFavorite}><Star /></button></td>
+      aria-pressed={!!item.isFavorite} disabled={adding || !!locked} title={locked} onClick={onFavorite}><Star /></button></td>
     <td><button className="watchlist-instrument" aria-pressed={selected} aria-label={`Inspect ${item.symbol}`} onClick={onSelect}>
       <InstrumentIcon symbol={item.symbol} /><span><strong>{item.symbol}</strong><small>{item.name || item.symbol}</small></span>
     </button></td>
@@ -78,7 +86,7 @@ function MarketRow({
     <td className="watchlist-ask">{formatPrice(tick?.ask, item.symbol)}</td>
     <td className="watchlist-spread">{formatPrice(quoteSpread(tick), item.symbol)}</td>
     <td><div className="watchlist-row-actions">
-      <button onClick={() => composeOrder(item.symbol)} aria-label={`Trade ${item.symbol}`}>Trade</button>
+      {!noTrade && <button onClick={() => composeOrder(item.symbol)} aria-label={`Trade ${item.symbol}`}>Trade</button>}
       <button onClick={() => viewInstrument(item.symbol)} aria-label={`Chart for ${item.symbol}`}>Chart</button>
       {onRemove && <button className="row-action" aria-label={`Remove ${item.symbol} from watchlist`} disabled={adding} onClick={onRemove}><Trash2 /></button>}
     </div></td>
@@ -124,7 +132,8 @@ function MarketRow({
           className={`row-action favorite ${item.isFavorite ? "is-favorite" : ""}`}
           aria-label={`${item.isFavorite ? "Unfavorite" : "Favorite"} ${item.symbol}`}
           aria-pressed={!!item.isFavorite}
-          disabled={adding}
+          disabled={adding || !!locked}
+          title={locked}
           onClick={onFavorite}
         >
           <Star />
@@ -135,6 +144,9 @@ function MarketRow({
 }
 export function MarketWatch({picker=false, fullPage=false, active=true}: {picker?:boolean; fullPage?:boolean; active?:boolean}) {
   const practice=usePracticeStore(s=>s.mode === "practice");
+  const demo = !!useDemoAccount();
+  const access = useAccountAccess();
+  const editBlocked = access?.permissions.sessionType === "READ_ONLY" ? READ_ONLY_EDIT_BLOCKED : undefined;
   const u = useUIStore(useShallow(s => ({ isAuthenticated:s.isAuthenticated, sidebarTab:s.sidebarTab, setSidebarTab:s.setSidebarTab, searchQuery:s.searchQuery, setSearchQuery:s.setSearchQuery, activeSymbol:s.activeSymbol, setActiveSymbol:s.setActiveSymbol })));
   const w = useWorkspaceStore(useShallow(s => ({ notify:s.notify, setPanel:s.setPanel })));
   const [pickerQuery,setPickerQuery]=useState("");
@@ -212,6 +224,7 @@ export function MarketWatch({picker=false, fullPage=false, active=true}: {picker
   }, [subscriptionKey, preview, active]);
   const current = browsing ? all : watch;
   async function favorite(item: SymbolItem) {
+    if (editBlocked) return;
     if (!(u.isAuthenticated && !practice)) {
       const saved=useWorkspaceStore.getState();
       saved.setPracticeFavorites(saved.practiceFavorites.includes(item.symbol)?saved.practiceFavorites.filter(s=>s!==item.symbol):[...saved.practiceFavorites,item.symbol]);
@@ -244,6 +257,8 @@ export function MarketWatch({picker=false, fullPage=false, active=true}: {picker
               className="icon-button"
               aria-label="Manage watchlist"
               aria-pressed={managing}
+              disabled={!!editBlocked}
+              title={editBlocked}
               onClick={() => setManaging(!managing)}
             >
               <SlidersHorizontal />
@@ -289,7 +304,7 @@ export function MarketWatch({picker=false, fullPage=false, active=true}: {picker
             ? "Explore instruments"
             : "Instrument"}
         </span>
-        <span>{preview ? practice ? "Practice quotes" : "Illustrative quotes" : "Bid / Ask"}</span>
+        <span>{preview ? demo ? "Demo quotes" : practice ? "Practice quotes" : "Illustrative quotes" : "Bid / Ask"}</span>
       </div>}
       {current.isError && items.length > 0 && <button className="watchlist-retry" onClick={()=>current.refetch()}>Refresh failed. Tap to retry.</button>}
       <div className="market-list" ref={listRef}>
@@ -320,6 +335,8 @@ export function MarketWatch({picker=false, fullPage=false, active=true}: {picker
                 else viewInstrument(item.symbol);
               }}
               onFavorite={() => favorite(item)}
+              locked={editBlocked}
+              noTrade={access?.category === "COPY"}
               adding={adding || removing || favoriting.includes(item.symbol)}
               onRemove={
                 managing &&
@@ -387,7 +404,7 @@ export function MarketWatch({picker=false, fullPage=false, active=true}: {picker
         <div className="preview-label">
           <span className={`status-dot ${feedLive ? "connected" : ""}`} />
           {preview
-            ? practice ? "Practice · simulated prices" : "Preview · illustrative quotes"
+            ? demo ? "Demo data · simulated prices" : practice ? "Practice · simulated prices" : "Preview · illustrative quotes"
             : feedLive ? "Prices from connected feed" : connection === "connecting" ? "Reconnecting to prices…" : "Prices paused"}
         </div>
       </div>

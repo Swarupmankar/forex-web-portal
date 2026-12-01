@@ -54,8 +54,14 @@ export interface OrderDetailsDTO {
   entryBid?: string | number | null;
 }
 
+// How a trade was made (Xnoma plan §2.3). Drives the "Copied" and "Added by Admin" labels.
+export type TradeOrigin = 'CLIENT' | 'COPY' | 'ADMIN_ENTRY' | 'STOP_OUT';
+
 export interface Order {
   id: string | number;
+  origin?: TradeOrigin;
+  /** For COPY trades: the strategy that opened it. */
+  strategyName?: string;
   /** Lots originally requested; lotSize is what is open now ("0" while SENDING). */
   lotSizeStore?: string;
   tradingAccountId?: number;

@@ -11,11 +11,16 @@ import { CLIENT_PORTAL } from '@/lib/market';
 import { WorkspaceHeading } from '@/components/terminal/WorkspaceHeading';
 import { NotificationButton } from '@/components/terminal/ToastStack';
 import { unlockTradeSound, playTradeSound } from '@/lib/tradeSound';
+import { useAccountAccess, useDemoAccount } from '@/hooks/useAccountAccess';
+import { DemoAccountSwitcher, DemoControls } from '@/components/demo/DemoTerminal';
 export function Header(props: AccountSummary) {
   const u = useUIStore(useShallow(s => ({ isAuthenticated: s.isAuthenticated, setSidebarTab: s.setSidebarTab, setDepositModalOpen: s.setDepositModalOpen })));
   const w = useWorkspaceStore(useShallow(s => ({ tradeSounds: s.tradeSounds, setTradeSounds: s.setTradeSounds, setPanel: s.setPanel, setFocus: s.setFocus, setSettingsOpen: s.setSettingsOpen })));
   const practice = usePracticeStore(s => s.mode === 'practice');
   const [theme, setTheme] = useTheme();
+  // A read-only login can't reach the portal wallets, so it never sees Deposit.
+  const readOnly = useAccountAccess()?.permissions.sessionType === 'READ_ONLY';
+  const demo = !!useDemoAccount();
   return <header className="terminal-header">
     <a className="brand-link" href={CLIENT_PORTAL} aria-label="Movement Markets client portal"><Brand /></a>
     <button aria-label="Find an instrument" className="terminal-search" onClick={() => {
@@ -28,8 +33,9 @@ export function Header(props: AccountSummary) {
       <button className="icon-button" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun /> : <Moon />}</button>
       <button className="icon-button" aria-label="Terminal preferences" onClick={() => w.setSettingsOpen(true)}><SlidersHorizontal /></button>
       <button className="icon-button header-help" aria-label="Keyboard shortcuts" onClick={() => useWorkspaceStore.getState().setHelpOpen(true)}><CircleHelp /></button>
-      {!practice && u.isAuthenticated && <button className="button button-primary header-deposit" onClick={() => u.setDepositModalOpen(true)}><Wallet />Deposit</button>}
-      <AccountSwitcher {...props}/>
+      {!practice && u.isAuthenticated && !readOnly && <button className="button button-primary header-deposit" onClick={() => u.setDepositModalOpen(true)}><Wallet />Deposit</button>}
+      {demo && <DemoControls />}
+      {demo ? <DemoAccountSwitcher {...props}/> : <AccountSwitcher {...props}/>}
     </div>
   </header>;
 }

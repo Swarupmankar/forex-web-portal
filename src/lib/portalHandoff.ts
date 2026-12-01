@@ -5,6 +5,8 @@ import { switchTradingAccount } from '@/lib/accountSwitching';
 import { accountKindLabel, handoffCheck } from '@/lib/accountSessions';
 import { CLIENT_PORTAL } from '@/lib/market';
 import { resumeSessions, watchPageLifecycle } from '@/lib/webSessionEnd';
+import { DEMO_FEATURES } from '@/lib/demoFeatures';
+import { endDemoSession, enterDemoSession } from '@/lib/demoSession';
 
 // The terminal has no login of its own. Users sign in to the client portal and press Trade
 // on an account; the portal opens the terminal at `/#handoff=<one-time code>`. The fragment
@@ -119,6 +121,9 @@ export function startTerminalSession() {
     watchPageLifecycle();
     const code = takeHandoffCode();
     const notify = useWorkspaceStore.getState().notify;
+    // Demo switch only: a real portal hand-off replaces a demo session; otherwise resume it.
+    if (DEMO_FEATURES && code) endDemoSession();
+    else if (DEMO_FEATURES && enterDemoSession()) return;
     if (code) {
       const result = await redeem(code);
       if ('confirm' in result) { useUIStore.getState().confirmHandoff(result.confirm); return; }

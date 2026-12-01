@@ -1,5 +1,7 @@
 import type { SymbolItem, PriceTick } from "@/types/trading";
 import { priceDigits } from './pricePrecision';
+import { DEMO_FEATURES } from './demoFeatures';
+import { DEMO_QUOTE_LEVELS } from '@/mocks/terminal';
 export const INSTRUMENTS: SymbolItem[] = [
   {
     id: "XAUUSD",
@@ -91,7 +93,8 @@ export const SAMPLE_QUOTES: Record<string, PriceTick> = Object.fromEntries(
     ["XAGUSD", 31.624, 31.652, 0.62],
   ].map(([symbol, bid, ask, change24h]) => [
     symbol,
-    { symbol, bid, ask, change24h },
+    // With the demo switch on, simulated prices sit at the levels used in the Xnoma mock data.
+    { symbol, bid: DEMO_FEATURES ? DEMO_QUOTE_LEVELS[symbol as string]?.[0] ?? bid : bid, ask: DEMO_FEATURES ? DEMO_QUOTE_LEVELS[symbol as string]?.[1] ?? ask : ask, change24h },
   ]),
 ) as Record<string, PriceTick>;
 export const TIMEFRAMES: Record<string, number> = {

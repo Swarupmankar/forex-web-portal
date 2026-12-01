@@ -17,7 +17,7 @@ const colors = { entry: '#5685aa', sl: '#d95765', tp: '#219778' };
 const money = (value: number) => !Number.isFinite(value) ? "—" : `${value >= 0 ? '+' : '−'}$${Math.abs(value).toFixed(2)}`;
 
 type Draft = { level: PracticeLevel; price: number; error: string };
-export function ChartPositionOverlay({ engine, order, orders, onSelect, onEdit, onReview, visible, extraLines = [], connected }: {
+export function ChartPositionOverlay({ engine, order, orders, onSelect, onEdit, onReview, visible, extraLines = [], connected, locked = false }: {
     engine: ChartEngine | null;
     order?: PracticeOrder;
     orders: PracticeOrder[];
@@ -32,6 +32,8 @@ export function ChartPositionOverlay({ engine, order, orders, onSelect, onEdit, 
         validate: (order: PracticeOrder, level: PracticeLevel, price: number) => string | null;
         review: (order: PracticeOrder, level: PracticeLevel, price: number) => void;
     };
+    // Practice-engine levels can't be moved (no trade management for this login or right now).
+    locked?: boolean;
 }) {
   const { formatPrice, instrument } = useMarketDisplay();
     const [geometry, setGeometry] = useState({ coordinates: {} as Record<string, number>, width: 0, height: 0 });
@@ -141,7 +143,7 @@ export function ChartPositionOverlay({ engine, order, orders, onSelect, onEdit, 
         {labels.map(label => {
             const row = label.members[0], level = row.kind, active = label.selected, grouped = label.members.length > 1;
             const offscreen = label.offscreen;
-            const movable = active && (!connected || connected.canManage) && (level !== 'entry' || row.order.status === 'PENDING');
+            const movable = active && (connected ? connected.canManage : !locked) && (level !== 'entry' || row.order.status === 'PENDING');
             const dragging = draft?.level === level && active;
             const projectionOrder = active ? displayOrder! : row.order;
             const pnl = connected ? connected.pnl(projectionOrder, level === 'entry' ? undefined : row.price) : level === 'entry' ? practicePnl(row.order, practiceQuote) : projectedPracticePnl(projectionOrder, row.price);

@@ -4,13 +4,16 @@ import {ScanLine,X,Plus,SlidersHorizontal,LoaderCircle,Clock3} from 'lucide-reac
 import {practicePnl,type PracticeOrder,type PracticeLevel} from '@/lib/practice';
 import {usePracticeStore} from '@/store/usePracticeStore';
 import {ToolbarMenu} from '@/components/terminal/ToolbarMenu';
+import {copiedTag} from '@/lib/accountPermissions';
 
-export function ChartPositionDock({order,orders,onSelect,onEdit,onFit,onClose,onReduce,connected,busy=false,quickClose=false,progress=''}:{
+export function ChartPositionDock({order,orders,onSelect,onEdit,onFit,onClose,onReduce,connected,busy=false,quickClose=false,progress='',locked=false,viewOnly=false}:{
   order:PracticeOrder;orders:PracticeOrder[];onSelect:(id:string)=>void;onEdit:(level?:PracticeLevel)=>void;
   onFit:()=>void;onClose:()=>void;onReduce:()=>void;connected?:{pnl:number;canManage:boolean;closeBlocked?:string};busy?:boolean;quickClose?:boolean;progress?:string;
+  // locked: practice-engine trade can't be managed now. viewOnly: this login never manages trades, so the controls are hidden.
+  locked?:boolean;viewOnly?:boolean;
 }) {
   const {formatPrice}=useMarketDisplay(),quote=usePracticeStore(s=>s.quotes[order.symbol]);
-  const pnl=connected?connected.pnl:practicePnl(order,quote),disabled=busy||(connected&&!connected.canManage);
+  const pnl=connected?connected.pnl:practicePnl(order,quote),disabled=busy||(connected?!connected.canManage:locked);
   // A position cannot be closed while its market is closed or it has no live price; a pending order can still be cancelled.
   const shut=order.status!=='PENDING'?connected?.closeBlocked:undefined,closeDisabled=disabled||!!shut;
   return <div className="position-dock" aria-label="Selected trade management">
@@ -19,13 +22,15 @@ export function ChartPositionDock({order,orders,onSelect,onEdit,onFit,onClose,on
       <select aria-label="Selected chart position" value={order.id} onChange={e=>onSelect(e.target.value)}>{orders.map(o=><option key={o.id} value={o.id}>{o.id} · {o.orderType} {o.lotSize} lots{o.status==='PENDING'?` · ${o.executionType}`:''}</option>)}</select>
       <span className="position-entry-price">Entry <b>{formatPrice(order.openPrice,order.symbol)}</b></span>
       <strong className={`position-live-pnl ${pnl>=0?'positive':'negative'}`}>{order.status==='PENDING'?'Pending':!Number.isFinite(pnl)?'—':`${pnl>=0?'+':'−'}$${Math.abs(pnl).toFixed(2)}`}</strong>
-      <button className="position-close" disabled={closeDisabled} onClick={onClose} title={shut?shut:quickClose?'Sends immediately':'Open management ticket'} aria-label={`${order.status==='PENDING'?'Cancel':'Close'} trade ${order.id}`}>{progress?(progress==='Status unconfirmed'?<Clock3/>:<LoaderCircle className="spin"/>):<X/>}{progress||(order.status==='PENDING'?'Cancel':'Close')}</button>
-      <ToolbarMenu label="Manage" icon={<SlidersHorizontal />} className="position-manage-menu">
+      {viewOnly?<span className="position-view-only">{order.origin==='COPY'?copiedTag(order.strategyName):'View only'}</span>:<button className="position-close" disabled={closeDisabled} onClick={onClose} title={shut?shut:quickClose?'Sends immediately':'Open management ticket'} aria-label={`${order.status==='PENDING'?'Cancel':'Close'} trade ${order.id}`}>{progress?(progress==='Status unconfirmed'?<Clock3/>:<LoaderCircle className="spin"/>):<X/>}{progress||(order.status==='PENDING'?'Cancel':'Close')}</button>}
+      <ToolbarMenu label={viewOnly?'View':'Manage'} icon={<SlidersHorizontal />} className="position-manage-menu">
+        {!viewOnly&&<>
         <button disabled={disabled} onClick={()=>onEdit()}>{order.status==='PENDING'?'Modify order':'Edit SL/TP'}</button>
         {(['sl','tp'] as const).map(level=><button key={level} disabled={disabled} onClick={()=>onEdit(level)} aria-label={`${order[level]==null?'Add':'Edit'} ${level==='sl'?'stop loss':'take profit'} for ${order.id}`}>{order[level]==null&&<Plus/>}<span>{level==='sl'?'Stop loss':'Take profit'}</span><strong>{order[level]==null?'Add':formatPrice(order[level],order.symbol)}</strong></button>)}
         {order.status==='PENDING'&&<button disabled={disabled} onClick={()=>onEdit('entry')}>Edit entry</button>}
+        </>}
         <button onClick={onFit}><ScanLine/>Fit trade on chart</button>
-        {order.status!=='PENDING'&&<button disabled={closeDisabled} onClick={onReduce}>Partial close / reduce</button>}
+        {order.status!=='PENDING'&&!viewOnly&&<button disabled={closeDisabled} onClick={onReduce}>Partial close / reduce</button>}
       </ToolbarMenu>
     </div>
   </div>;

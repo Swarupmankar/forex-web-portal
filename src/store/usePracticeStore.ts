@@ -8,8 +8,17 @@ import { readPracticeAccount } from '@/lib/practicePersistence';
 import { SAMPLE_QUOTES } from '@/lib/market';
 import {editPracticeOrder} from '@/lib/practice';
 import type { TradeRequest } from '@/lib/contracts';
+// Demo only (NEXT_PUBLIC_DEMO_FEATURES): while a mock account is loaded, this returns why an action
+// is refused (account permissions or TRADING_MODE), and the practice save is neither read nor written.
+type DemoGuard = (action: 'place' | 'manage') => string | null;
+let demoGuard: DemoGuard | null = null;
+function refuseInDemo(action: 'place' | 'manage') {
+    const reason = demoGuard?.(action);
+    if (reason)
+        throw new Error(reason);
+}
 function savedAccount(fallback: PracticeAccount) {
-    if (typeof window === 'undefined')
+    if (typeof window === 'undefined' || demoGuard)
         return fallback;
     try {
         return readPracticeAccount(localStorage.getItem('mm-terminal-practice-v1'), fallback);
@@ -36,6 +45,10 @@ type PracticeState = {
     closeVolume: (id: string, lots: number) => void;
     closeMany: (which: BulkClose, symbol?: string) => { done: number; skipped: number };
     reset: () => void;
+    // Demo accounts reuse the simulated engine with mock data that is never saved.
+    demoLoaded: boolean;
+    loadDemo: (account: PracticeAccount, guard: DemoGuard) => void;
+    leaveDemo: () => void;
 };
 const money = (n: number) => `${n < 0 ? '−' : '+'}$${Math.abs(n).toFixed(2)}`;
 // Reports every order the engine changed in one tick; a stop-out that closes several positions is one grouped message.
@@ -64,7 +77,7 @@ function announce(before: PracticeOrder[], after: PracticeOrder[]) {
 let lastWritten = '';
 const practiceStorage = createJSONStorage(() => ({
     getItem: (name: string) => localStorage.getItem(name),
-    setItem: (name: string, value: string) => { if (value !== lastWritten) { lastWritten = value; localStorage.setItem(name, value); } },
+    setItem: (name: string, value: string) => { if (!demoGuard && value !== lastWritten) { lastWritten = value; localStorage.setItem(name, value); } },
     removeItem: (name: string) => localStorage.removeItem(name),
 }));
 export const usePracticeStore = create<PracticeState>()(persist((set, get) => ({
@@ -77,7 +90,8 @@ export const usePracticeStore = create<PracticeState>()(persist((set, get) => ({
         const previous = get().quotes;
         const quotes = Object.fromEntries(Object.entries(SAMPLE_QUOTES).map(([symbol, base], i) => {
             const wave = Math.sin(now / 23000 + i) * 0.00015 + Math.sin(now / 7100 + i * 2) * 0.00006;
-            const bid = base.bid * (1 + wave), ask = bid;
+            // Demo accounts keep the quoted spread so bid/ask match the mock rows.
+            const bid = base.bid * (1 + wave), ask = demoGuard ? base.ask * (1 + wave) : bid;
             return [symbol, { ...base, bid, ask, change24h: undefined, timestamp: now, direction: bid > (previous[symbol]?.bid ?? bid) ? 'up' : bid < (previous[symbol]?.bid ?? bid) ? 'down' : 'same' }];
         })) as Quotes;
         if (!settle) {
@@ -93,22 +107,27 @@ export const usePracticeStore = create<PracticeState>()(persist((set, get) => ({
             announce(before.orders, next.orders);
     },
     place: r => { if (get().mode !== 'practice')
-        throw new Error('Switch to practice mode first.'); set(s => ({ account: placePractice(savedAccount(s.account), r, s.quotes) })); const w = useWorkspaceStore.getState(); w.selectTrade(get().account.orders[0].id); w.setActivityExpanded(true); if (w.tradeSounds)
+        throw new Error('Switch to practice mode first.'); refuseInDemo('place'); set(s => ({ account: placePractice(savedAccount(s.account), r, s.quotes) })); const w = useWorkspaceStore.getState(); w.selectTrade(get().account.orders[0].id); w.setActivityExpanded(true); if (w.tradeSounds)
         playTradeSound(r.executionType === 'MARKET' ? 'filled' : 'pending'); },
     manage: (id, action, levels) => { if (get().mode !== 'practice')
-        throw new Error('Switch to practice mode first.'); set(s => ({ account: managePractice(savedAccount(s.account), id, action, s.quotes, levels) })); if (useWorkspaceStore.getState().tradeSounds)
+        throw new Error('Switch to practice mode first.'); refuseInDemo('manage'); set(s => ({ account: managePractice(savedAccount(s.account), id, action, s.quotes, levels) })); if (useWorkspaceStore.getState().tradeSounds)
         playTradeSound(action === 'edit' ? 'updated' : 'closed'); },
     moveLevel: (id, level, price) => { if (get().mode !== 'practice')
-        throw new Error('Switch to practice mode first.'); set(s => ({ account: movePracticeLevel(savedAccount(s.account), id, level, price, s.quotes) })); if (useWorkspaceStore.getState().tradeSounds)
+        throw new Error('Switch to practice mode first.'); refuseInDemo('manage'); set(s => ({ account: movePracticeLevel(savedAccount(s.account), id, level, price, s.quotes) })); if (useWorkspaceStore.getState().tradeSounds)
         playTradeSound('updated'); },
-    editOrder:(id,changes)=>{if(get().mode!=='practice')throw new Error('Switch to practice mode first.');set(s=>({account:editPracticeOrder(savedAccount(s.account),id,changes,s.quotes)}));},
+    editOrder:(id,changes)=>{if(get().mode!=='practice')throw new Error('Switch to practice mode first.');refuseInDemo('manage');set(s=>({account:editPracticeOrder(savedAccount(s.account),id,changes,s.quotes)}));},
     closeVolume: (id, lots) => { if (get().mode !== 'practice')
-        throw new Error('Switch to practice mode first.'); set(s => ({ account: closePracticeVolume(savedAccount(s.account), id, lots, s.quotes) })); if (useWorkspaceStore.getState().tradeSounds)
+        throw new Error('Switch to practice mode first.'); refuseInDemo('manage'); set(s => ({ account: closePracticeVolume(savedAccount(s.account), id, lots, s.quotes) })); if (useWorkspaceStore.getState().tradeSounds)
         playTradeSound('closed'); },
     closeMany: (which, symbol) => { if (get().mode !== 'practice')
-        throw new Error('Switch to practice mode first.'); const r = closePracticeMany(savedAccount(get().account), which, get().quotes, symbol); set({ account: r.account }); if (r.done && useWorkspaceStore.getState().tradeSounds)
+        throw new Error('Switch to practice mode first.'); refuseInDemo('manage'); const r = closePracticeMany(savedAccount(get().account), which, get().quotes, symbol); set({ account: r.account }); if (r.done && useWorkspaceStore.getState().tradeSounds)
         playTradeSound('closed'); return { done: r.done, skipped: r.skipped }; },
-    reset: () => { useWorkspaceStore.getState().clearToasts(); set({ account: newPracticeAccount() }); },
+    reset: () => { if (demoGuard)
+        return; useWorkspaceStore.getState().clearToasts(); set({ account: newPracticeAccount() }); },
+    demoLoaded: false,
+    loadDemo: (account, guard) => { demoGuard = guard; set({ mode: 'practice', account, demoLoaded: true }); },
+    leaveDemo: () => { if (!demoGuard)
+        return; demoGuard = null; set({ demoLoaded: false, account: savedAccount(newPracticeAccount()) }); },
 }), { name: 'mm-terminal-practice-v1', version: 1, storage: practiceStorage, partialize: s => ({ account: s.account }), merge: (persisted, current) => {
         // Only account data can hydrate; modes, quotes and actions never come from storage.
         return { ...current, account: readPracticeAccount(JSON.stringify({ state: persisted }), current.account) };
