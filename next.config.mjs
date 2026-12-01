@@ -51,6 +51,9 @@ const securityHeaders = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Xnoma demo screens (mock data only), off unless NEXT_PUBLIC_DEMO_FEATURES=true at startup.
+  // Declared here so the dev server keeps it when it reloads .env files.
+  env: { NEXT_PUBLIC_DEMO_FEATURES: process.env.NEXT_PUBLIC_DEMO_FEATURES === "true" ? "true" : "false" },
   devIndicators: false,
   poweredByHeader: false,
   ...(buildId ? { deploymentId: buildId } : {}),

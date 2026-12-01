@@ -1,0 +1,31 @@
+{
+  "accounts": [
+    { "tradingUsername": "7012345", "nickname": "Main account", "accountType": "REAL", "category": "STANDARD",
+      "balance": 12480.20, "equity": 12602.75, "leverage": 100, "server": "MM-Live-01",
+      "readOnlyPasswordSet": true, "readOnlyLastUsedAt": "2026-11-26T12:02:00Z" },
+    { "tradingUsername": "7090011", "nickname": "Campaign account", "accountType": "REAL", "category": "MARKETING",
+      "balance": 26310.40, "equity": 26310.40, "leverage": 100, "server": "MM-Live-01", "tradingAllowed": true },
+    { "tradingUsername": "7031101", "nickname": "Copy · Steady FX", "accountType": "REAL", "category": "COPY",
+      "balance": 2184.10, "equity": 2184.10, "leverage": 100, "server": "MM-Live-01", "strategyName": "Steady FX" }
+  ],
+  "permissions": {
+    "normal":    { "sessionType": "TRADING",   "canPlace": true,  "canModify": true,  "canClose": true,  "canCopy": true,  "canAutoTrade": true },
+    "readOnly":  { "sessionType": "READ_ONLY", "canPlace": false, "canModify": false, "canClose": false, "canCopy": false, "canAutoTrade": false },
+    "copyAccount": { "sessionType": "TRADING", "canPlace": false, "canModify": false, "canClose": false, "canCopy": false, "canAutoTrade": false }
+  },
+  "strategies": [
+    { "id": "s1", "name": "Steady FX", "provider": "Arjun P.", "return90d": 18.4, "maxDrawdown": 7.2, "followers": 214,
+      "feeType": "PERFORMANCE", "feePercent": 20, "minInvestment": 500, "runningMonths": 14, "risk": 2 },
+    { "id": "s2", "name": "Gold Momentum", "provider": "M. Haddad", "return90d": 31.0, "maxDrawdown": 16.8, "followers": 96,
+      "feeType": "SUBSCRIPTION", "subscriptionPrice": 49, "minInvestment": 1000, "runningMonths": 8, "risk": 4 },
+    { "id": "s3", "name": "Majors Swing", "provider": "Lena W.", "return90d": 9.7, "maxDrawdown": 4.1, "followers": 402,
+      "feeType": "PERFORMANCE", "feePercent": 15, "minInvestment": 250, "runningMonths": 24, "risk": 1 }
+  ],
+  "tradeRecordSends": [
+    { "tradingDay": "2026-11-25", "sentAt": "2026-11-26T00:30:00", "trades": 1302, "recipients": 3,
+      "file": "trade-records_2026-11-25.csv", "status": "SENT" },
+    { "tradingDay": "2026-11-23", "sentAt": "2026-11-24T00:30:00", "trades": 1455, "recipients": 3,
+      "file": "trade-records_2026-11-23.csv", "status": "RESENT",
+      "note": "audit@ bounced at 00:30 · resent 09:12 by Priya S." }
+  ]
+}

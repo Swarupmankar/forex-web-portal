@@ -60,6 +60,9 @@ import { useTradingAccountId } from "@/hooks/useTradingAccountId";
 import { useTradeHistory } from "@/hooks/useTradeHistory";
 import { TradeDetails } from "@/components/terminal/TradeDetails";
 import { runningPnl, ownOrders, withInstrument } from "@/lib/positionPnl";
+import { useDemoAccount } from "@/hooks/useAccountAccess";
+import { READ_ONLY_EDIT_BLOCKED, copiedTag } from "@/lib/accountPermissions";
+import { DEMO_ALERTS } from "@/mocks/terminal";
 const money = (n: unknown, signed = false) => {
   if (n === undefined || n === null || n === "" || !Number.isFinite(Number(n))) return "—";
   const v = Number(n);
@@ -130,6 +133,9 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
     return () => document.removeEventListener("mousedown", close);
   }, [bulkMenu]);
   const policy = useExecutionPolicy();
+  const demoAccount = useDemoAccount();
+  // Read-only logins see the owner's saved alerts but can't add or delete them.
+  const alertEditBlocked = policy.canEditWorkspace ? undefined : READ_ONLY_EDIT_BLOCKED;
   const generation = useAccountStore(s => s.generation);
   // Close-only mode still allows closing, cancelling and editing exits.
   const canManage = policy.canManage;
@@ -146,6 +152,8 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
         : ownOrders(historyRows(history.currentData), accountId);
   const records = activityRecords(allRecords.filter(o => (!symbolOnly || o.symbol === u.activeSymbol) && (tab !== "history" || inPeriod(o.closedAt ?? o.createdAt, period))), query, status, sort, tab === "history");
   const totals = activitySummary(records);
+  // Where each trade came from (plan §2.3); shown once any trade in view was copied from a strategy.
+  const showSource = records.some(o => o.origin === "COPY");
   const inspected=detail ? allRecords.find(o=>(o.exitRowId??String(o.id))===(detail.exitRowId??String(detail.id))) : undefined;
   const inspectedOrder=inspected ?? detail;
   const inspectable=!!inspected && tab!=='history' && ['OPEN','PENDING'].includes(String(inspected.orderStatus??inspected.status));
@@ -155,7 +163,8 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
     if(detail && !inspected && tab!=='history' && (practice || orders.isSuccess) && !orders.isFetching)setDetail(null);
   },[detail,!!inspected,tab,practice,orders.isSuccess,orders.isFetching]);
   const busy = exiting || modifying || bulkBusy;
-  const activeAlerts = w.alerts.filter(a => (a.mode || "connected") === (practice ? "practice" : "connected"));
+  const activeAlerts = demoAccount && !policy.canEditWorkspace ? DEMO_ALERTS[demoAccount.tradingUsername] ?? []
+    : w.alerts.filter(a => (a.mode || "connected") === (practice ? "practice" : "connected"));
   const totalPnl = totalProfit(records.filter(o=>!awaitingMarketFill(o)));
   const currency = "USD";
   function currentPrice(o: Order) {
@@ -193,7 +202,7 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
     );
     const a = document.createElement("a");
     a.href = url;
-    a.download = practice ? "movement-markets-practice-history.csv" : "movement-markets-trade-history.csv";
+    a.download = demoAccount ? `movement-markets-${demoAccount.tradingUsername}-trade-history.csv` : practice ? "movement-markets-practice-history.csv" : "movement-markets-trade-history.csv";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -301,7 +310,7 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
           )}
         </div>
         <div className="activity-actions">
-          {(tab==='positions'||tab==='pending')&&<button className="icon-button quick-close-toggle" aria-label={`One-tap close ${oneTapClose.on?'on':'off'}`} aria-pressed={oneTapClose.on} title={`One-tap close ${oneTapClose.on?'on':'off'}`} onClick={()=>oneTapClose.set(!oneTapClose.on)}><Zap/><span>Close {oneTapClose.on?'On':'Off'}</span></button>}
+          {(tab==='positions'||tab==='pending')&&!policy.restriction&&<button className="icon-button quick-close-toggle" aria-label={`One-tap close ${oneTapClose.on?'on':'off'}`} aria-pressed={oneTapClose.on} title={`One-tap close ${oneTapClose.on?'on':'off'}`} onClick={()=>oneTapClose.set(!oneTapClose.on)}><Zap/><span>Close {oneTapClose.on?'On':'Off'}</span></button>}
           {tab !== 'alerts' && <button className="icon-button" title="Search and filter activity" aria-label="Search and filter activity" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}><Search /></button>}
           {tab !== "alerts" && (
             <label className="activity-filter" title="Show only the instrument on the chart">
@@ -340,6 +349,8 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
             <button
               className="icon-button"
               aria-label="Create price alert"
+              title={alertEditBlocked}
+              disabled={!!alertEditBlocked}
               onClick={() => w.setAlertOpen(true)}
             >
               <Plus />
@@ -397,6 +408,8 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
                   <button
                     className="icon-button"
                     aria-label={`Delete ${a.symbol} alert`}
+                    title={alertEditBlocked}
+                    disabled={!!alertEditBlocked}
                     onClick={() => w.removeAlert(a.id)}
                   >
                     <Trash2 />
@@ -415,6 +428,8 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
               </div>
               <button
                 className="text-button"
+                title={alertEditBlocked}
+                disabled={!!alertEditBlocked}
                 onClick={() => w.setAlertOpen(true)}
               >
                 Create alert
@@ -474,6 +489,7 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
                 <tr>
                   <th>Instrument</th>
                   <th>Side / lots</th>
+                  {showSource && <th>Source</th>}
                   <th>{tab === "pending" ? "Entry at" : "Entry"}</th>
                   <th>{tab === "history" ? "Exit" : "Current"}</th>
                   <th>SL / TP</th>
@@ -511,6 +527,7 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
                       </span>
                       <small>{(String(o.orderStatus ?? o.status) === "SENDING" ? o.lotSizeStore ?? o.lotSize : o.lotSize ?? o.volume) ?? "—"} lots{sending?' requested':''}</small>
                     </td>
+                    {showSource && <td data-label="Source">{o.origin === "COPY" ? <span className="origin-tag">{copiedTag(o.strategyName)}</span> : "—"}</td>}
                     <td data-label="Entry price">
                       {formatPrice(
                         sending ? undefined : orderEntry(o),
@@ -540,7 +557,13 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
                     <td data-label={tab === "history" ? "Result" : "Manage"}>
                       {tab === "history" ? (
                         <div className="row-manage"><span className="status-text">{o.closeReason ?? (o.exitRowId && ["OPEN", "PARTIALLY_COMPLETED"].includes(o.orderStatus ?? "") ? "Partial close" : o.orderStatus ?? o.status ?? "—")}</span><button className="icon-button" aria-label={`Details for order ${o.id}`} onClick={() => inspectTrade(o)}><Info /></button></div>
-                      ) : sending ? <span className="row-working" role="status"><LoaderCircle className="spin"/>Awaiting fill</span> : (
+                      ) : sending ? <span className="row-working" role="status"><LoaderCircle className="spin"/>Awaiting fill</span> : policy.restriction === "copy" ? (
+                        // Copied trades are opened, changed and closed only by the strategy.
+                        <span className="row-none" title={`${policy.access?.strategyName ?? "The strategy"} manages this trade`}>—</span>
+                      ) : policy.restriction ? (
+                        // This login never manages trades: no Close, Edit or Cancel, only the details.
+                        <div className="row-manage"><button className="text-button row-view" aria-label={`View details for order ${o.id}`} onClick={() => inspectTrade(o)}>View</button></div>
+                      ) : (
                         <div className="row-manage">
                           <button className="icon-button" aria-label={`Details for order ${o.id}`} title="Order details" onClick={() => inspectTrade(o)}><Info /></button>
                           <button
@@ -581,7 +604,7 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
               {tab !== "pending" && (
                 <tfoot>
                   <tr>
-                    <td colSpan={5}>{tab === "history" ? `Realized P&L · ${records.length} record${records.length === 1 ? "" : "s"}${period === "all" ? "" : ` · ${PERIODS[period].toLowerCase()}`}` : `Floating · ${records.filter(o=>!awaitingMarketFill(o)).length} filled positions`}</td>
+                    <td colSpan={showSource ? 6 : 5}>{tab === "history" ? `Realized P&L · ${records.length} record${records.length === 1 ? "" : "s"}${period === "all" ? "" : ` · ${PERIODS[period].toLowerCase()}`}` : `Floating · ${records.filter(o=>!awaitingMarketFill(o)).length} filled positions`}</td>
                     <td className={`num ${totalPnl > 0 ? "positive" : totalPnl < 0 ? "negative" : ""}`}>{money(totalPnl, true)}</td>
                     <td />
                   </tr>
@@ -594,7 +617,7 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
       </div>
       {inspectedOrder && <TradeDetails order={inspectedOrder} onClose={()=>setDetail(null)}
         onChart={()=>{setDetail(null);viewInstrument(inspectedOrder.symbol,inspectable?String(inspectedOrder.id):undefined);}}
-        onTrade={tab === 'history' ? () => {setDetail(null);composeOrder(inspectedOrder.symbol, String(inspectedOrder.orderType).startsWith('SELL') ? 'SELL' : 'BUY');} : undefined}
+        onTrade={tab === 'history' && !policy.restriction ? () => {setDetail(null);composeOrder(inspectedOrder.symbol, String(inspectedOrder.orderType).startsWith('SELL') ? 'SELL' : 'BUY');} : undefined}
         onEdit={inspectable && canManage && !busy ? ()=>{setDetail(null);setError('');openTradeManagement(inspectedOrder,'edit',practice);} : undefined}
         onExit={inspectable && canManage && !busy ? ()=>{setDetail(null);setError('');openTradeManagement(inspectedOrder,tab==='pending'?'cancel':'close',practice);} : undefined}/>}
       {action&&<Dialog title={bulkLabel(action.which)} onClose={()=>{if(!busy)setAction(null);}}>

@@ -12,11 +12,17 @@ import { Dialog } from './Dialog';
 import { InstrumentDetails } from './InstrumentDetails';
 import { ToolbarMenu } from './ToolbarMenu';
 import {useTicketVisibility} from '@/hooks/useTicketVisibility';
+import { useAccountAccess, useDemoAccount } from '@/hooks/useAccountAccess';
+import { READ_ONLY_EDIT_BLOCKED } from '@/lib/accountPermissions';
 
 export function WorkspaceHeading() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const symbol = useUIStore(s => s.activeSymbol);
   const practice = usePracticeStore(s => s.mode === 'practice');
+  const demoAccount = useDemoAccount();
+  const access = useAccountAccess();
+  const alertBlocked = access?.permissions.sessionType === 'READ_ONLY';
+  const copyAccount = access?.category === 'COPY';
   const environment = useTradingStatus(s => s.status?.env);
   const marketsOpen = useWorkspaceStore(s => s.marketsOpen);
   const {visible: ticketOpen} = useTicketVisibility();
@@ -38,15 +44,15 @@ export function WorkspaceHeading() {
       </div>
       <div className="desktop-heading-actions">
         <ToolbarMenu label="More options" icon={<MoreHorizontal />} className="workspace-more">
-          <p className="workspace-environment">{practice ? 'Practice · simulated funds' : `Environment: ${environment || 'connected'}`}</p>
+          <p className="workspace-environment">{demoAccount ? `Demo data · ${demoAccount.tradingUsername}` : practice ? 'Practice · simulated funds' : `Environment: ${environment || 'connected'}`}</p>
           <button onClick={()=>openActivityView('positions')}><Rows3/>Open Positions view</button>
           <button onClick={()=>openActivityView('history')}><History/>Open History view</button>
           <button onClick={()=>useWorkspaceStore.getState().setDensity(density==='compact'?'comfortable':'compact')}>{density==='compact'?'Use comfortable size':'Use compact size'}</button>
           <button onClick={() => setDetailsOpen(true)}><Info />{symbol} details</button>
-          <button onClick={() => useWorkspaceStore.getState().setAlertOpen(true)}><Bell />Price alert</button>
+          <button disabled={alertBlocked} title={alertBlocked ? READ_ONLY_EDIT_BLOCKED : undefined} onClick={() => useWorkspaceStore.getState().setAlertOpen(true)}><Bell />Price alert</button>
           <button onClick={() => useWorkspaceStore.getState().resetLayout()}><RotateCcw />Reset panel sizes</button>
         </ToolbarMenu>
-        <button className="button button-primary workspace-ticket-toggle" aria-label={`${shownTicket ? 'Hide' : 'Show'} order ticket${pendingRequests ? ` · ${pendingRequests} requests awaiting confirmation` : ''}`} aria-expanded={shownTicket} aria-controls="workspace-ticket" onClick={() => shownTicket ? useWorkspaceStore.getState().closeOrderTicket() : useWorkspaceStore.getState().openOrderTicket()}><PanelRight /><span>Order ticket</span>{pendingRequests > 0 && <span className="count">{pendingRequests}</span>}</button>
+        {!copyAccount && <button className="button button-primary workspace-ticket-toggle" aria-label={`${shownTicket ? 'Hide' : 'Show'} order ticket${pendingRequests ? ` · ${pendingRequests} requests awaiting confirmation` : ''}`} aria-expanded={shownTicket} aria-controls="workspace-ticket" onClick={() => shownTicket ? useWorkspaceStore.getState().closeOrderTicket() : useWorkspaceStore.getState().openOrderTicket()}><PanelRight /><span>Order ticket</span>{pendingRequests > 0 && <span className="count">{pendingRequests}</span>}</button>}
       </div>
     </div>
     {detailsOpen && <Dialog title={`${symbol} details`} className="instrument-spec-dialog" onClose={() => setDetailsOpen(false)}><InstrumentDetails onNavigate={() => setDetailsOpen(false)} /></Dialog>}

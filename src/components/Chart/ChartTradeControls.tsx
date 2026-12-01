@@ -1,5 +1,5 @@
 "use client";
-import {Crosshair, X, ShieldCheck, Zap, LoaderCircle} from 'lucide-react';
+import {Crosshair, X, ShieldCheck, Zap, LoaderCircle, Copy} from 'lucide-react';
 import {useMarketDisplay} from '@/hooks/useMarketDisplay';
 import {useExecutableQuote} from '@/hooks/useExecutableQuote';
 import {useExecutionPolicy} from '@/hooks/useExecutionPolicy';
@@ -31,6 +31,8 @@ export function ChartTradeControls({symbol,picking,onPickToggle,onClearPick}: {
   const locked=inFlight||!!verifying;
   const quickIssue=oneTap.on?check(quickMarketRequest(symbol,'BUY',volume)):null;
   const pending=useUIStore(s=>s.orderMode==='PENDING');
+  // Read-only logins and locked accounts can't arm one-tap trading at all.
+  const restricted=!!policy.restriction;
   function market() {useUIStore.getState().setOrderMode('MARKET');onClearPick();}
   async function deal(side:'BUY'|'SELL') {
     if(!oneTap.on){composeOrder(symbol,side);return;}
@@ -40,9 +42,11 @@ export function ChartTradeControls({symbol,picking,onPickToggle,onClearPick}: {
     if(!result.ok&&result.error)useWorkspaceStore.getState().notify(result.error,result.unknown?'warning':'error');
     if(result.ok&&result.id)useWorkspaceStore.getState().selectTrade(result.id);
   }
+  // Copy accounts: no order ticket and no one-click trading; the strategy places every trade.
+  if(policy.restriction==='copy')return <div className="chart-workflow-tools"><span className="chart-execution-policy is-copy"><Copy/>Copy account · {policy.access?.strategyName}</span></div>;
   return <>
     <div className="chart-order-actions" data-one-tap={oneTap.on} aria-label="Order controls">
-      <button type="button" className="one-tap-toggle" aria-pressed={oneTap.on} onClick={()=>oneTap.set(!oneTap.on)} title="Trade from the chart at the displayed lot size"><Zap/><span>One tap {oneTap.on?'On':'Off'}</span></button>
+      <button type="button" className="one-tap-toggle" aria-pressed={oneTap.on} disabled={restricted} onClick={()=>oneTap.set(!oneTap.on)} title={restricted?policy.reason:"Trade from the chart at the displayed lot size"}><Zap/><span>One tap {oneTap.on?'On':'Off'}</span></button>
       {oneTap.on&&<label className="quick-lots"><span>Lots</span><input aria-label="One-tap lot size" type="number" inputMode="decimal" min={limits.min} max={limits.max} step={limits.step} value={volume} disabled={locked} onChange={e=>useUIStore.getState().setVolumeInput(e.target.value)}/></label>}
       {(['SELL','BUY'] as const).map(side=>{
         const issue=oneTap.on?check(quickMarketRequest(symbol,side,volume)):null;
@@ -52,15 +56,15 @@ export function ChartTradeControls({symbol,picking,onPickToggle,onClearPick}: {
         </button>;
       })}
       <ToolbarMenu label="Order entry options" icon={<Crosshair />} className="chart-entry-menu">
-        <button aria-pressed={oneTapClose.on} onClick={()=>oneTapClose.set(!oneTapClose.on)}><Zap/>One-tap close {oneTapClose.on?'On':'Off'}</button>
-        <button aria-pressed={!pending} onClick={()=>{market();composeOrder(symbol,useUIStore.getState().selectedOrderSide);}}>Market order</button>
+        <button aria-pressed={oneTapClose.on} disabled={restricted} onClick={()=>oneTapClose.set(!oneTapClose.on)}><Zap/>One-tap close {oneTapClose.on?'On':'Off'}</button>
+        <button aria-pressed={!pending} disabled={restricted} onClick={()=>{market();composeOrder(symbol,useUIStore.getState().selectedOrderSide);}}>Market order</button>
         {(['LIMIT','STOP'] as const).flatMap(type=>(['BUY','SELL'] as const).map(side=><button key={`${side}-${type}`} onClick={()=>composePendingOrder(symbol,side,type,pendingPriceSuggestion(side,type,quote,instrument(symbol).digits??5))} disabled={!policy.canPlace}>{side==='BUY'?'Buy':'Sell'} {type.toLowerCase()}</button>))}
         <button disabled={!policy.canPlace} onClick={()=>{const draft=useUIStore.getState();draft.prepareOrder(symbol,draft.selectedOrderSide);draft.setExecutionType(draft.pendingOrderType);onPickToggle();}}><Crosshair />Pick entry on chart</button>
       </ToolbarMenu>
     </div>
     {oneTap.on&&quickIssue&&<div className="chart-workflow-tools quick-trade-issue" role="status">{quickIssue}</div>}
     {oneTap.dialog}{oneTapClose.dialog}
-    {!policy.canPlace && <div className="chart-workflow-tools"><span className="chart-execution-policy"><ShieldCheck/>{policy.mode==='close-only'?'Close-only account':'View-only account'}</span></div>}
+    {!policy.canPlace && <div className="chart-workflow-tools"><span className="chart-execution-policy"><ShieldCheck/>{policy.restriction==='read-only'?'Read-only access':policy.restriction==='trading-off'?'Trading switched off':policy.mode==='close-only'?'Close-only account':'View-only account'}</span></div>}
     {picking&&<div className="chart-pick-prompt" role="status"><Crosshair/><span>Click a price on the chart. Then set volume and place the pending order.</span><button onClick={market} aria-label="Cancel choosing chart entry"><X/></button></div>}
 
   </>;

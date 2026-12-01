@@ -1,6 +1,6 @@
 import type { TradeRequest } from './contracts';
 import { validateTrade, shiftPendingEntry } from './contracts';
-import type { PriceTick } from '../types/trading';
+import type { PriceTick, TradeOrigin } from '../types/trading';
 export const PRACTICE_BALANCE = 10000;
 export const PRACTICE_CONTRACTS: Record<string, number> = { EURUSD: 100000, GBPUSD: 100000, AUDUSD: 100000, USDJPY: 100000, XAUUSD: 100, XAGUSD: 5000, BTCUSD: 1, ETHUSD: 1 };
 export type PracticeOrder = TradeRequest & {
@@ -14,6 +14,9 @@ export type PracticeOrder = TradeRequest & {
     exitPrice?: number;
     pnl: number;
     reason?: string;
+    // Where the trade came from (plan §2.3); copy accounts receive COPY trades from their strategy.
+    origin?: TradeOrigin;
+    strategyName?: string;
 };
 export type PracticeAccount = {
     balance: number;

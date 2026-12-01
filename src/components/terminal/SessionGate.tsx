@@ -7,6 +7,9 @@ import { useAccountStore } from '@/store/useAccountStore';
 import { useUIStore } from '@/store/useUIStore';
 import { accountKindLabel } from '@/lib/accountSessions';
 import { PORTAL_SIGN_IN, enterAccount } from '@/lib/portalHandoff';
+import { DEMO_FEATURES } from '@/lib/demoFeatures';
+import { DemoEntry } from '@/components/demo/DemoTerminal';
+import { useDemoSession } from '@/store/useDemoSession';
 
 // Shown instead of the terminal until a session exists, and when one ends. The terminal
 // has no login form: every new session starts from the client portal.
@@ -27,7 +30,8 @@ export function SessionGate() {
       <p>{message || 'Sign in to your client portal and press Trade on an account to continue.'}</p>
       <a className="button button-primary full-width" href={PORTAL_SIGN_IN}>Open client portal<ArrowUpRight /></a>
       {welcome && <ol className="session-entry-steps"><li>Sign in to your client portal.</li><li>Choose the trading account you want to use.</li><li>Press Trade to return here, connected to that account.</li></ol>}
-      {process.env.NODE_ENV === 'development' && <button className="text-button" onClick={() => {switchTradingAccount('practice');useUIStore.getState().grantAccess();}}>Explore local practice<ArrowRight /></button>}
+      {process.env.NODE_ENV === 'development' && <button className="text-button" onClick={() => {useDemoSession.getState().clear();switchTradingAccount('practice');useUIStore.getState().grantAccess();}}>Explore local practice<ArrowRight /></button>}
+      {DEMO_FEATURES && <DemoEntry />}
       {others.length > 0 && <div className="session-gate-accounts">
         <h2>Or continue with an account still signed in</h2>
         {others.map(a => <button key={a.id} className="button button-outline full-width" onClick={() => enterAccount(a.id)}>

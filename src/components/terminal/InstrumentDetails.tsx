@@ -14,6 +14,7 @@ import { quoteSpread } from '@/lib/marketPresentation';
 import { PREVIEW_FEED } from '@/lib/market';
 import { PRACTICE_VOLUME } from '@/lib/volume';
 import { InstrumentIcon } from './InstrumentIcon';
+import { useAccountRestriction } from '@/hooks/useAccountAccess';
 
 export function InstrumentDetails({ onNavigate }: { onNavigate?: () => void } = {}) {
   const symbol = useUIStore(s => s.activeSymbol);
@@ -37,14 +38,16 @@ export function InstrumentDetails({ onNavigate }: { onNavigate?: () => void } = 
     return () => unsubscribeSymbol(symbol);
   }, [practice, symbol]);
   const fresh = isQuoteExecutable(quote, now) && (practice || connection === 'connected');
-  function trade(side: 'BUY' | 'SELL' = 'BUY') { composeOrder(symbol, side); onNavigate?.(); }
+  // Copy accounts have no order ticket to open.
+  const noTicket = useAccountRestriction() === 'copy';
+  function trade(side: 'BUY' | 'SELL' = 'BUY') { if (noTicket) return; composeOrder(symbol, side); onNavigate?.(); }
   function chart() { viewInstrument(symbol); onNavigate?.(); }
   return <aside className="instrument-details panel" aria-label={`Instrument details for ${symbol}`}>
     <div className="instrument-details-title"><InstrumentIcon symbol={symbol} /><div><h2>{symbol}</h2><p>{item.name}</p></div></div>
     <span className="instrument-category">{item.category}</span>
     <div className="instrument-detail-quotes">
-      <button className="sell" aria-label={`Sell ${symbol}, open order ticket`} onClick={() => trade('SELL')}><span>Sell · Bid</span><strong>{formatPrice(quote?.bid, symbol)}</strong></button>
-      <button className="buy" aria-label={`Buy ${symbol}, open order ticket`} onClick={() => trade('BUY')}><span>Buy · Ask</span><strong>{formatPrice(quote?.ask, symbol)}</strong></button>
+      <button className="sell" aria-label={`Sell ${symbol}, open order ticket`} disabled={noTicket} onClick={() => trade('SELL')}><span>Sell · Bid</span><strong>{formatPrice(quote?.bid, symbol)}</strong></button>
+      <button className="buy" aria-label={`Buy ${symbol}, open order ticket`} disabled={noTicket} onClick={() => trade('BUY')}><span>Buy · Ask</span><strong>{formatPrice(quote?.ask, symbol)}</strong></button>
     </div>
     <div className="instrument-feed"><span className={`status-dot ${fresh ? 'connected' : ''}`} />{practice ? 'Simulated quotes' : PREVIEW_FEED ? 'Illustrative quotes' : fresh ? 'Live quotes' : 'Waiting for fresh quotes'}</div>
     <dl className="instrument-specification">
@@ -56,7 +59,7 @@ export function InstrumentDetails({ onNavigate }: { onNavigate?: () => void } = 
     </dl>
     {stocks.isError && !practice && <button className="text-button instrument-retry" onClick={() => stocks.refetch()}>Retry instrument details</button>}
     <div className="instrument-details-actions">
-      <button className="button button-primary" onClick={() => trade()}><ArrowLeftRight />Trade</button>
+      <button className="button button-primary" disabled={noTicket} onClick={() => trade()}><ArrowLeftRight />Trade</button>
       <button className="button button-outline" onClick={chart}><ChartCandlestick />View chart</button>
     </div>
   </aside>;

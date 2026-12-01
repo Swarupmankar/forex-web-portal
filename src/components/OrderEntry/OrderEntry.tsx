@@ -33,11 +33,14 @@ import { accountKindLabel } from '@/lib/accountSessions';
 import { useOrderSubmit } from "./useOrderSubmit";
 import { useOrderFlow } from '@/store/useOrderFlow';
 import { receiptCopy } from '@/lib/orderReceipt';
+import { useDemoAccount } from '@/hooks/useAccountAccess';
+const RESTRICTION_TITLE = { 'read-only': 'Read-only access', 'trading-off': 'Trading switched off', copy: 'Copy account' } as const;
 const usd = (n: number | undefined, signed = false) =>
   n === undefined ? "—" : `${signed ? (n > 0 ? "+" : n < 0 ? "−" : "") : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export function OrderEntry({ docked = false }: { docked?: boolean }) {
   const { formatPrice, instrument } = useMarketDisplay();
   const activeAccount = useAccountStore(s => s.accounts.find(a => a.id === s.activeId));
+  const demoAccount = useDemoAccount();
   const u = useUIStore(),
     w = useWorkspaceStore();
   const symbol = u.activeSymbol;
@@ -153,12 +156,13 @@ export function OrderEntry({ docked = false }: { docked?: boolean }) {
       <div className="panel-heading">
         <div>
           <h2>{resultVisible ? "Order status" : review ? "Review large order" : "New order"}<span className="ticket-heading-symbol">{symbol}</span></h2>
-          <span className="ticket-mode">{practice ? "Practice account" : activeAccount ? `${accountKindLabel(activeAccount.kind)} · ${activeAccount.username}` : "No account connected"}</span>
+          <span className="ticket-mode">{demoAccount ? `${demoAccount.accountType === 'REAL' ? 'Live' : 'Demo'} · ${demoAccount.tradingUsername}` : practice ? "Practice account" : activeAccount ? `${accountKindLabel(activeAccount.kind)} · ${activeAccount.username}` : "No account connected"}</span>
         </div>
         {!docked && <button className="icon-button" aria-label="Close order ticket" disabled={submitting || inFlight} onClick={()=>{setReview(null);w.closeOrderTicket();u.setPickingEntry(false);}}><X/></button>}
       </div>
       {resultVisible ? <OrderResult onBack={()=>{setShowResult(false);setError('');}}/> : !review && <>
-      <fieldset className="order-scroll ticket-fields" disabled={locked}>
+      {/* A per-login restriction greys out the whole ticket: visible, but nothing can be changed. */}
+      <fieldset className="order-scroll ticket-fields" disabled={locked || !!policy.restriction}>
         {receipt && receipt.request.symbol === symbol && !resultVisible && <div className={`ticket-confirmed-inline ${confirmed?'':receiptUncertain?'is-uncertain':'is-working'}`} role="status"><strong>{confirmed?<CheckCircle2/>:receiptUncertain?<CircleAlert/>:<RefreshCw className="spin"/>}{receiptCopy(receipt).title}{receipt.id?` · #${receipt.id}`:''}</strong><span>{receipt.request.orderType} {receipt.request.lotSize} {receipt.request.symbol}{receipt.fillPrice!=null?` · ${formatPrice(receipt.fillPrice,receipt.request.symbol)}`:''}</span>{!confirmed&&<small>{receiptCopy(receipt).message}</small>}</div>}
         {error && <p ref={errorRef} tabIndex={-1} className="form-error ticket-error" role="alert">{error}</p>}
         <label className="ticket-order-kind">Order type
@@ -316,12 +320,12 @@ export function OrderEntry({ docked = false }: { docked?: boolean }) {
         </dl></details>
       </fieldset>
       <div className="order-bottom">
-        {!practice && u.isAuthenticated && policy.reason && (
-          <div className="execution-notice">
+        {((!practice && u.isAuthenticated) || policy.access) && policy.reason && (
+          <div className={`execution-notice ${policy.restriction ? `is-${policy.restriction}` : ''}`}>
             <LockKeyhole />
             <span>
-              <strong>{policy.mode === "close-only" ? "Close-only mode" : "New orders unavailable"}</strong>
-              <small>{policy.mode === "close-only" ? "You can close or reduce positions. New orders are paused." : policy.reason}</small>
+              <strong>{policy.restriction ? RESTRICTION_TITLE[policy.restriction] : policy.mode === "close-only" ? "Close-only mode" : "New orders unavailable"}</strong>
+              <small>{!policy.restriction && policy.mode === "close-only" ? "You can close or reduce positions. New orders are paused." : policy.reason}</small>
             </span>
           </div>
         )}
@@ -352,7 +356,7 @@ export function OrderEntry({ docked = false }: { docked?: boolean }) {
             <ArrowRight />
           </a>
         )}
-        {practice && <p className="ticket-disclaimer">Simulated prices · no real money or market execution</p>}
+        {practice && !demoAccount && <p className="ticket-disclaimer">Simulated prices · no real money or market execution</p>}
       </div>
       </>}
       {!resultVisible && review && <OrderReview inline request={review} reference={review.orderType==='BUY'?quote?.ask:quote?.bid} contract={contract} practice={practice} account={u.tradingAccountNo || 'Not connected'} busy={locked} available={executable} error={error} notice={policy.reason || (!fresh ? 'Waiting for a fresh market quote.' : undefined)} onConfirm={()=>void place(review)} onClose={()=>{setReview(null);setError('');requestAnimationFrame(()=>document.getElementById('lot-volume')?.focus());}} />}

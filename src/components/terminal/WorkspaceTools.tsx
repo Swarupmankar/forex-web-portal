@@ -16,6 +16,8 @@ import {useChartSettings} from "@/store/useChartSettings";
 import { useUIStore } from "@/store/useUIStore";
 import { usePriceStore } from "@/store/usePriceStore";
 import { usePriceAlerts } from "@/hooks/usePriceAlerts";
+import { useAccountAccess } from "@/hooks/useAccountAccess";
+import { READ_ONLY_EDIT_BLOCKED } from "@/lib/accountPermissions";
 import { showActivity } from "@/lib/tradingWorkflow";
 import { playTradeSound, unlockTradeSound } from "@/lib/tradeSound";
 import { usePracticeStore } from "@/store/usePracticeStore";
@@ -32,6 +34,8 @@ export function WorkspaceTools() {
   const prices = mode === "practice" ? demoQuotes : livePrices;
   const [error, setError] = useState("");
   usePriceAlerts();
+  // Read-only logins can open the dialog but can't save an alert.
+  const alertBlocked = useAccountAccess()?.permissions.sessionType === "READ_ONLY";
   const currentQuote=prices[symbol];
   const currentBid=currentQuote&&!isQuoteStale(currentQuote)?currentQuote.bid:undefined;
   useEffect(()=>{if(w.alertOpen){setTarget('');setError('');}},[w.alertOpen,symbol]);
@@ -150,6 +154,7 @@ export function WorkspaceTools() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (alertBlocked) return;
               const n = Number(target);
               if (!Number.isFinite(n) || n <= 0) {
                 setError("Enter a price greater than zero.");
@@ -198,7 +203,8 @@ export function WorkspaceTools() {
             <p className="notice-note">
               {mode === "practice" ? "Practice alerts use simulated prices and run while practice mode is open." : "Alerts use the connected feed and run while connected mode is open."} Alerts are saved only in this browser.
             </p>
-            <button className="button button-primary full-width" type="submit">
+            {alertBlocked && <p className="form-error" role="status">{READ_ONLY_EDIT_BLOCKED}</p>}
+            <button className="button button-primary full-width" type="submit" disabled={alertBlocked} title={alertBlocked ? READ_ONLY_EDIT_BLOCKED : undefined}>
               <Bell />
               Create alert
             </button>

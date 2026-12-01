@@ -1,0 +1,78 @@
+/* Xnoma account access: read-only logins, marketing and copy accounts (plan §3–§6),
+   plus the demo-only "Demo data" label and controls. Colours follow the plan's mockups. */
+:root {
+  --access-amber: #8a4b05; --access-amber-bg: #fff4e0; --access-amber-line: #f2d6a6; --access-amber-pill: #fdebd0;
+  --access-teal: #0d625c; --access-teal-bg: #e2f5f3; --access-teal-line: #b5e3de; --access-teal-pill: #d6f0ed;
+  --access-purple: #6b3fb5; --access-purple-pill: #efe6fb;
+}
+[data-mm-theme="dark"] {
+  --access-amber: #f7a445; --access-amber-bg: #2a1f0c; --access-amber-line: #4a3412; --access-amber-pill: #3a2a0c;
+  --access-teal: #6fd6cf; --access-teal-bg: #0f2a2a; --access-teal-line: #1d4545; --access-teal-pill: #0f2a2a;
+  --access-purple: #c9a7f2; --access-purple-pill: #2a1d3a;
+}
+
+/* Banner under the header while this login can't trade. */
+.account-access-banner {
+  display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+  margin: 8px 8px 0; padding: 9px 14px; border-radius: 8px;
+  font-size: 12.5px; font-weight: 500; line-height: 1.45;
+  color: var(--access-amber); background: var(--access-amber-bg); border: 1px solid var(--access-amber-line);
+}
+.account-access-banner > svg { width: 15px; height: 15px; flex-shrink: 0; }
+.account-access-banner.is-copy { color: var(--access-teal); background: var(--access-teal-bg); border-color: var(--access-teal-line); }
+
+/* Labels next to an account: Read-only, Marketing, Copy · strategy. */
+.access-pill {
+  display: inline-flex; align-items: center; margin-left: 6px; padding: 0 7px; border-radius: 999px;
+  font-size: 10px; line-height: 16px; font-weight: 600; white-space: nowrap; vertical-align: 1px;
+  color: var(--access-amber); background: var(--access-amber-pill);
+}
+.access-pill.is-marketing { color: var(--access-purple); background: var(--access-purple-pill); }
+.access-pill.is-copy { margin-left: 0; color: var(--access-teal); background: var(--access-teal-pill); }
+.account-selector-text small .access-pill { font-size: 9.5px; line-height: 14px; }
+.demo-account-selector .account-selector-text small { max-width: none; }
+.demo-account-line { margin: 6px 0 0; font-size: 12px; color: var(--mm-ink-2); }
+
+/* Copied trades and view-only management. */
+.origin-tag { display: inline-flex; padding: 1px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 600; white-space: nowrap; color: var(--access-teal); background: var(--access-teal-pill); }
+.orders-table .row-view { padding: 3px 10px; border: 1px solid var(--mm-hairline); border-radius: 6px; color: var(--mm-ink-2); font-size: 11px; }
+.orders-table .row-view:hover { color: var(--mm-ink); border-color: var(--mm-line-strong); text-decoration: none; }
+.orders-table .row-none { color: var(--mm-ink-3); padding-left: 4px; }
+.position-view-only { display: inline-flex; align-items: center; padding: 4px 9px; border: 1px dashed var(--mm-hairline); border-radius: 6px; font-size: 11px; color: var(--mm-ink-2); white-space: nowrap; }
+.execution-notice:is(.is-read-only, .is-trading-off) { color: var(--access-amber); }
+.execution-notice:is(.is-read-only, .is-trading-off) small { color: var(--mm-ink-2); }
+
+/* Demo only: "Demo data" label, header controls and entry points. */
+.demo-data-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+  border: 1px dashed var(--mm-line-strong); color: var(--mm-ink-2);
+  font-size: 10.5px; font-weight: 600; letter-spacing: .02em; white-space: nowrap;
+}
+.demo-data-pill svg { width: 12px; height: 12px; }
+.account-summary-title .demo-data-pill { margin-left: auto; }
+.demo-controls summary { min-height: 30px; padding: 4px 10px; border-style: dashed; border-color: var(--mm-line-strong); border-radius: 999px; color: var(--mm-ink-2); font-size: 11px; font-weight: 600; }
+.demo-controls summary svg { width: 13px; height: 13px; }
+.demo-controls .toolbar-menu-content { width: 290px; }
+.demo-controls-note { margin: 4px 8px 6px; font-size: 11px; line-height: 1.5; color: var(--mm-ink-2); }
+.demo-entry { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 6px; padding-top: 16px; border-top: 1px solid var(--mm-line-soft); }
+.demo-entry p { font-size: 12px; }
+
+/* /view: read-only sign-in. */
+.view-account-card { gap: 12px; }
+.view-account-top { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.session-entry .view-account-top .terminal-brand { margin-bottom: 0; }
+.view-account-form { width: 100%; display: flex; flex-direction: column; gap: 14px; margin-top: 4px; }
+.view-account-form .form-error { margin: 0; }
+.view-account-form .button { min-height: 42px; margin-top: 2px; }
+.view-account-note { font-size: 12px; }
+.view-account-note a { display: inline-flex; align-items: center; gap: 2px; color: var(--accent-ink); font-weight: 500; }
+.view-account-note a svg { width: 13px; height: 13px; }
+.demo-hints { width: 100%; padding-top: 12px; border-top: 1px solid var(--mm-line-soft); font-size: 12px; color: var(--mm-ink-2); }
+.demo-hints summary { cursor: pointer; font-weight: 600; color: var(--mm-ink); }
+.demo-hints p { margin: 8px 0; font-size: 11.5px; }
+.demo-hint-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.demo-hint-actions .button { min-height: 32px; padding: 6px 12px; font-size: 11px; }
+
+/* Copy accounts: the chart shows which strategy trades the account instead of order buttons. */
+.chart-execution-policy.is-copy { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--access-teal); background: var(--access-teal-pill); }
+.chart-execution-policy.is-copy svg { width: 13px; height: 13px; }
