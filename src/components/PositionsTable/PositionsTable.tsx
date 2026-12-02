@@ -62,6 +62,8 @@ import { TradeDetails } from "@/components/terminal/TradeDetails";
 import { csvCell } from "@/lib/csvCell";
 import { ownOrders } from "@/lib/positionPnl";
 import { formatLots } from "@/lib/volume";
+import { closeBlockedReason } from "@/lib/freshness";
+import { serverNow } from "@/lib/serverClock";
 const money = (n: unknown, signed = false) => {
   if (n === undefined || n === null || n === "" || !Number.isFinite(Number(n))) return "—";
   const v = Number(n);
@@ -98,6 +100,9 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
   const demo=usePracticeStore(s=>s.account);
   const quotes=usePracticeStore(s=>s.quotes);
   const livePrices = usePriceStore((s) => s.prices);
+  const feedConnected = usePriceStore((s) => s.connection === "connected");
+  // Why an open connected position cannot be closed now (market closed, no live price); practice is always open.
+  const closedMarket = (o: Order) => practice || String(o.orderStatus ?? o.status) !== "OPEN" ? undefined : closeBlockedReason(o.symbol, livePrices[o.symbol], feedConnected, serverNow());
   const u = useUIStore(),
     w = useWorkspaceStore();
   // Polling is owned by the page; this subscription only reads the shared cache.
@@ -235,8 +240,11 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
     const byPnl = which === "profitable" || which === "losing";
     // Without a live backend P&L a position is neither profitable nor losing: skip it and say so (WT-06).
     const unknown = byPnl ? live[0].filter(o => o.priced === false || !Number.isFinite(pnlOf(o))).length : 0;
-    const targets = [...live[0], ...live[1]].filter(o => which === "pending" || which === "all" || (o.priced !== false && (which === "profitable" ? pnlOf(o) > 0 : pnlOf(o) < 0)));
-    const skipped = unknown ? ` ${unknown} position${unknown === 1 ? "" : "s"} skipped: no live P&L yet.` : "";
+    const matched = [...live[0], ...live[1]].filter(o => which === "pending" || which === "all" || (o.priced !== false && (which === "profitable" ? pnlOf(o) > 0 : pnlOf(o) < 0)));
+    // Positions whose market is closed, or that have no live price, are left alone: a close would only wait at the engine.
+    const targets = matched.filter(o => !closedMarket(o));
+    const closed = matched.length - targets.length;
+    const skipped = (unknown ? ` ${unknown} position${unknown === 1 ? "" : "s"} skipped: no live P&L yet.` : "") + (closed ? ` ${closed} position${closed === 1 ? "" : "s"} skipped: market closed or no live price.` : "");
     if (!targets.length) { w.notify(`Nothing matched.${skipped}`, "info"); return; }
     const failures: string[] = [];
     let ok = 0, next = 0;
@@ -568,12 +576,12 @@ export function PositionsTable({ standalone = false, docked = false }: { standal
                             <SlidersHorizontal />{(standalone || docked) && <span>Modify</span>}
                           </button>
                           {(standalone || docked) && <button className="icon-button row-chart" aria-label={`Chart for order ${o.id}`} onClick={() => viewInstrument(o.symbol, String(o.id))}><ChartCandlestick /><span>Chart</span></button>}
-                          {quick.enabled&&tab==='positions'&&<button className="icon-button row-reduce" title="Partial close" aria-label={`Reduce position ${o.id}`} disabled={!canManage||busy||requestInFlight||!!progress} onClick={()=>openTradeManagement(o,'close',practice)}><Minimize2/><span>Reduce</span></button>}
+                          {quick.enabled&&tab==='positions'&&<button className="icon-button row-reduce" title={closedMarket(o)??"Partial close"} aria-label={`Reduce position ${o.id}`} disabled={!canManage||busy||requestInFlight||!!progress||!!closedMarket(o)} onClick={()=>openTradeManagement(o,'close',practice)}><Minimize2/><span>Reduce</span></button>}
                           <button
                             className="icon-button row-close"
                             aria-label={`${tab === "pending" ? "Cancel" : "Close"} order ${o.id}`}
-                            title={quick.enabled?(tab==='pending'?'Cancel immediately':'Close full position immediately'):(tab === "pending" ? "Cancel order" : "Close or reduce position")}
-                            disabled={!canManage || busy || requestInFlight || !!progress || !["OPEN", "PENDING"].includes(String(o.orderStatus ?? o.status))}
+                            title={(tab !== "pending" && closedMarket(o)) || (quick.enabled?(tab==='pending'?'Cancel immediately':'Close full position immediately'):(tab === "pending" ? "Cancel order" : "Close or reduce position"))}
+                            disabled={!canManage || busy || requestInFlight || !!progress || !["OPEN", "PENDING"].includes(String(o.orderStatus ?? o.status)) || (tab !== "pending" && !!closedMarket(o))}
                             onClick={() => {
                               const type = tab === "pending" ? "cancel" : "close";
 

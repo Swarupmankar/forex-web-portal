@@ -214,7 +214,7 @@ const mocks={
   '@/hooks/useExecutionPolicy':{useExecutionPolicy:()=>policy},'@/hooks/useMarketDisplay':{useMarketDisplay:()=>display},
   '@/hooks/useExecutableQuote':{useExecutableQuote:()=>({...quote,timestamp:Date.now()})},'@/hooks/useTradingAccountId':{useTradingAccountId:()=>77},
   '@/lib/positionPnl':positions,'@/lib/connectedOrders':connected,'@/lib/tradeManagement':logic,
-  '@/lib/contracts':{shiftPendingEntry},'@/lib/freshness':await import(local('lib/freshness.ts')),'@/lib/practice':engine,
+  '@/lib/contracts':{shiftPendingEntry},'@/lib/freshness':await import(local('lib/freshness.ts')),'@/lib/serverClock':{serverNow:()=>Date.now()},'@/lib/practice':engine,
   '@/lib/tradingWorkflow':{showActivity(){},viewInstrument(){}},'@/lib/openTradeManagement':{openTradeManagement(){}},
   './InstrumentIcon':{InstrumentIcon:()=>null},'./CloseVolumePresets':component('components/terminal/CloseVolumePresets.tsx',{'@/lib/volume':volume}),'@/lib/volume':volume,
 };
@@ -287,4 +287,36 @@ test('the ticket and the positions table share one close path: reconnect first, 
   const table=readFileSync(new URL('components/PositionsTable/PositionsTable.tsx',root),'utf8');
   assert.ok(table.includes('sendManagement(receipt, exit, modify)'));
   assert.ok(!table.includes('await exit(')&&!table.includes('await modify('),'no second copy of the close request');
+});
+
+test('a close is refused, never sent, while the market is closed (weekend)',async()=>{
+  reset();
+  const prices=(await import(local('store/usePriceStore.ts'))).usePriceStore;
+  const steps=[];
+  const exit=args=>({unwrap:async()=>{steps.push('exit');return {};}});
+  const modify=args=>({unwrap:async()=>{steps.push('modify');return {};}});
+  const receipt={key:'mc1',before:order,command:{action:'close',orderId:String(order.id),lots:0.5,changes:{}},practice:false,accountId:77,generation:1,startedAt:Date.now(),knownExits:[],status:'sending'};
+  // The feed's last book for the symbol is from Friday evening: the venue is closed.
+  prices.setState({prices:{[order.symbol]:{symbol:order.symbol,bid:1,ask:1.1,timestamp:Date.now(),sourceTs:Date.now()-26*3600_000}}});
+  try{
+    const sent=await sendManagement(receipt,exit,modify);
+    assert.equal(sent.status,'rejected');
+    assert.match(sent.error.message,/market is closed/);
+    assert.deepEqual(steps,[]);
+    assert.match(management.getState().results[String(order.id)].message,/market is closed/);
+    // Cancelling a pending order is still allowed.
+    reset();
+    assert.equal((await sendManagement({...receipt,key:'mc2',command:{...receipt.command,action:'cancel'}},exit,modify)).status,'submitted');
+    // An open market (a book from seconds ago) closes normally.
+    reset();
+    prices.setState({prices:{[order.symbol]:{symbol:order.symbol,bid:1,ask:1.1,timestamp:Date.now(),sourceTs:Date.now()-2000}}});
+    assert.equal((await sendManagement({...receipt,key:'mc3'},exit,modify)).status,'submitted');
+    // The feed is connected but sends no price for the symbol (NO_PRICE): refused too.
+    reset();steps.length=0;
+    prices.setState({prices:{},connection:'connected'});
+    const none=await sendManagement({...receipt,key:'mc4'},exit,modify);
+    assert.equal(none.status,'rejected');
+    assert.match(none.error.message,/No live price/);
+    assert.deepEqual(steps,[]);
+  }finally{prices.setState({prices:{},connection:'disconnected'});}
 });

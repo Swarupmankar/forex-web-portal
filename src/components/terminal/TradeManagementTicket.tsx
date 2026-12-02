@@ -24,6 +24,8 @@ import type {Order} from '@/types/trading';
 import {InstrumentIcon} from './InstrumentIcon';
 import {CloseVolumePresets} from './CloseVolumePresets';
 import {lotTyping} from '@/lib/volume';
+import {closeBlockedReason} from '@/lib/freshness';
+import {serverNow} from '@/lib/serverClock';
 
 const money=(value?:number)=>value==null||!Number.isFinite(value)?'—':`${value<0?'−':value>0?'+':''}$${Math.abs(value).toFixed(2)}`;
 export function TradingTicket() {
@@ -58,7 +60,9 @@ export function ManagementEditor({selection,current,refresh}:{selection:Manageme
   const submit=useManagementSubmit();
   const pending=pendingOrder(order),open=openLots(current??order),amount=Number(lots),breakdown=closeBreakdown(open,amount);
   const draft={sl,tp,entry,lots},prepared=prepareManagement(order,current,action,draft,quote);
-  const issue=!policy.canManage?policy.reason??'Trade management is unavailable.':prepared.error;
+  const feedConnected=usePriceStore(s=>s.connection==='connected');
+  const closeBlocked=!practice&&action==='close'?closeBlockedReason(order.symbol,prices[order.symbol],feedConnected,serverNow()):undefined;
+  const issue=!policy.canManage?policy.reason??'Trade management is unavailable.':closeBlocked??prepared.error;
   const changes=prepared.command?.changes,changesKey=JSON.stringify(changes);
   const observed=current??order;
   const valued={...withInstrument(observed,meta),contractSize:practice?PRACTICE_CONTRACTS[order.symbol]:observed.contractSize??meta.contractSize,orderDetails:{...observed.orderDetails,entryPrice:action==='edit'&&pending&&Number(entry)>0?Number(entry):orderEntry(observed)}};

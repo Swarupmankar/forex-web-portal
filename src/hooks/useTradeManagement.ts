@@ -18,6 +18,9 @@ import {playTradeSoundOnce} from '@/lib/tradeSound';
 import {classifyFailure} from '@/lib/orderOutcome';
 import {errorMessage} from '@/lib/market';
 import {mobileSocketService} from '@/services/mobileSocket';
+import {closeBlockedReason} from '@/lib/freshness';
+import {serverNow} from '@/lib/serverClock';
+import {usePriceStore} from '@/store/usePriceStore';
 
 /** Mounted once in the persistent ticket slot; observation continues when the editor is dismissed. */
 export function useManagementTracking() {
@@ -75,6 +78,13 @@ export type ManagementSent={status:'submitted'|'checking'|'rejected'|'stale';err
 export async function sendManagement(result:ManagementResult,exit:ExitTrigger,modify:ModifyTrigger):Promise<ManagementSent>{
   const {command}=result,management=useTradeManagement.getState();
   const stale=()=>result.generation!==useAccountStore.getState().generation;
+  // A close while the venue is closed, or with no live price, would only wait at the engine as a pending request.
+  const symbol=String(result.before?.symbol??''),feed=usePriceStore.getState();
+  const message=command.action==='close'?closeBlockedReason(symbol,feed.prices[symbol],feed.connection==='connected',serverNow()):undefined;
+  if(message){
+    management.put({...result,status:'rejected',message});
+    return {status:'rejected',error:new Error(message)};
+  }
   // Fills are reported only on the notification socket and never replayed: reconnect before sending.
   mobileSocketService.ensureConnected();
   try{

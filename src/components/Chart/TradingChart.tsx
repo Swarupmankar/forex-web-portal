@@ -31,7 +31,7 @@ import {useTradeManagement} from '@/store/useTradeManagement';
 import { useExecutionPolicy } from '@/hooks/useExecutionPolicy';
 import { usePriceStore } from '@/store/usePriceStore';
 import { executableQuote } from '@/hooks/useExecutableQuote';
-import { isQuoteExecutable } from '@/lib/freshness';
+import { isQuoteExecutable, closeBlockedReason } from '@/lib/freshness';
 import type { Order } from '@/types/trading';
 import type { OrderChanges } from '@/lib/connectedOrders';
 import { InstrumentIcon } from '@/components/terminal/InstrumentIcon';
@@ -190,6 +190,7 @@ export function TradingChart() {
     // subscribed too, so what-if P&L at a dragged SL / TP converts cross-currency positions.
     const valuationSymbols = useMemo(() => [symbol, ...conversionSymbols(connectedOrders)], [symbol, connectedOrders]);
     const livePrices = usePriceStore(useShallow(s => Object.fromEntries(valuationSymbols.map(key => [key, s.prices[key]]))));
+    const feedConnected = usePriceStore(s => s.connection === 'connected');
     const positions = useMemo(() => practice ? paper.filter(o => o.symbol === symbol && (o.status === 'OPEN' || o.status === 'PENDING')) : chartOrders(connectedOrders), [paper, practice, symbol, connectedOrders]);
     const selected = positions.find(o => o.id === w.selectedTradeId) || positions[0];
     const quick=useQuickTradeActions();
@@ -265,7 +266,7 @@ export function TradingChart() {
    {!loadingHistory && (historyFailed || missing) && !latestCandle && <div className="chart-message"><strong>{historyFailed ? 'Price history unavailable' : 'No history for this instrument'}</strong><button className="button button-outline" onClick={historical.refresh}>Retry chart</button></div>}
   </div>
   <div className={`rsi-pane ${studies.rsi.enabled ? 'is-visible' : ''}`}><span className="rsi-pane-label">RSI {studies.rsi.period}</span><div ref={rsiHost} className="rsi-canvas" role="img" aria-label="Relative strength index chart"/></div>
-  {selected && w.showTrades && <ChartPositionDock order={selected} orders={positions} onSelect={w.selectTrade} onEdit={editSelected} busy={tradeBusy} progress={tradeProgress} quickClose={quick.enabled} connected={connected && {pnl:connected.pnl(selected),canManage:connected.canManage}} onReduce={()=>{
+  {selected && w.showTrades && <ChartPositionDock order={selected} orders={positions} onSelect={w.selectTrade} onEdit={editSelected} busy={tradeBusy} progress={tradeProgress} quickClose={quick.enabled} connected={connected && {pnl:connected.pnl(selected),canManage:connected.canManage,closeBlocked:closeBlockedReason(selected.symbol,livePrices[selected.symbol],feedConnected,serverNow())}} onReduce={()=>{
     const raw=practice?selected:connectedOrders.find(o=>String(o.id)===selected.id);
     if(raw)openTradeManagement(raw,'close',practice);
   }} onClose={()=>{
